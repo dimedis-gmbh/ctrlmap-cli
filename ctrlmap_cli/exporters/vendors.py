@@ -571,6 +571,19 @@ class VendorsExporter(BaseExporter):
             if not attachment.signed_url or not attachment.filename:
                 continue
             file_path = doc_dir / output_name
+            if file_path.is_file():
+                remote_md5 = self.client.get_file_md5(attachment.signed_url)
+                if remote_md5:
+                    try:
+                        digest = hashlib.md5(usedforsecurity=False)
+                        with file_path.open("rb") as existing:
+                            for chunk in iter(lambda: existing.read(1024 * 1024), b""):
+                                digest.update(chunk)
+                        if digest.hexdigest() == remote_md5:
+                            self._log(f"  {output_name}: skipped, already downloaded")
+                            continue
+                    except OSError:
+                        pass
             if not self._should_write(file_path):
                 continue
             try:

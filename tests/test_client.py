@@ -369,6 +369,41 @@ class TestVendorHelpers:
         assert result == {"totalQuestions": 10}
 
 
+class TestFileMd5:
+    @pytest.mark.parametrize("status", [200, 206])
+    def test_range_probe(self, status: int) -> None:
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = status
+        response.headers = {"ETag": '"' + "AB" * 16 + '"'}
+        with patch("ctrlmap_cli.client.requests.get", return_value=response) as get:
+            assert _make_client().get_file_md5("https://s3.example.com/file") == "ab" * 16
+        get.assert_called_once_with(
+            "https://s3.example.com/file", headers={"Range": "bytes=0-0"},
+            stream=True, timeout=120,
+        )
+        response.__exit__.assert_called_once()
+
+    @pytest.mark.parametrize("etag", ["", '"abc-2"', 'W/"' + "a" * 32 + '"', "opaque"])
+    def test_non_md5_etags(self, etag: str) -> None:
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 206
+        response.headers = {"ETag": etag}
+        with patch("ctrlmap_cli.client.requests.get", return_value=response):
+            assert _make_client().get_file_md5("https://s3.example.com/file") is None
+
+    def test_failed_probe(self) -> None:
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 403
+        with patch("ctrlmap_cli.client.requests.get", return_value=response):
+            assert _make_client().get_file_md5("https://s3.example.com/file") is None
+        response.__exit__.assert_called_once()
+        with patch("ctrlmap_cli.client.requests.get", side_effect=requests.Timeout):
+            assert _make_client().get_file_md5("https://s3.example.com/file") is None
+
+
 class TestDownloadFile:
     def test_download_success(self) -> None:
         client = _make_client()

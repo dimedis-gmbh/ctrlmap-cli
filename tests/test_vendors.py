@@ -156,6 +156,7 @@ def _setup_client(
     client.get_vendor_contacts.return_value = contacts or []
     client.get_vendor_quick_assessment.return_value = quick_assessment or {}
     client.download_file.return_value = b"fake file content"
+    client.get_file_md5.return_value = None
     client.get_activities.return_value = []
     return client
 
@@ -397,6 +398,53 @@ class TestSlugify:
 
 
 class TestDocumentDownloads:
+    @pytest.mark.parametrize("force", [False, True])
+    def test_matching_checksum_skips_before_prompt(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], force: bool,
+    ) -> None:
+        import hashlib
+        client = _setup_client(
+            list_response=[{"id": 41}], detail=_make_detail_with_docs(),
+        )
+        exporter = VendorsExporter(client, tmp_path / "vendors", force=True)
+        exporter.export()
+        client.download_file.reset_mock()
+        client.get_file_md5.return_value = hashlib.md5(b"fake file content").hexdigest()
+        exporter.force = force
+        with patch.object(exporter, "_should_write", return_value=True) as should_write:
+            exporter.export()
+        client.download_file.assert_not_called()
+        assert all(call.args[0].suffix != ".pdf" for call in should_write.call_args_list)
+        assert "skipped, already downloaded" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("checksum", [None, "0" * 32])
+    def test_changed_or_unknown_checksum_downloads(self, tmp_path: Path, checksum: Any) -> None:
+        client = _setup_client(
+            list_response=[{"id": 41}], detail=_make_detail_with_docs(),
+        )
+        exporter = VendorsExporter(client, tmp_path / "vendors", force=True)
+        exporter.export()
+        client.download_file.reset_mock()
+        client.get_file_md5.return_value = checksum
+        client.download_file.return_value = b"updated"
+        exporter.export()
+        assert client.download_file.call_count == 2
+        path = tmp_path / "vendors/documents/VND-17-hetzner/dpa-audit.pdf"
+        assert path.read_bytes() == b"updated"
+
+    def test_checksum_mismatch_respects_overwrite(self, tmp_path: Path) -> None:
+        client = _setup_client(
+            list_response=[{"id": 41}], detail=_make_detail_with_docs(),
+        )
+        exporter = VendorsExporter(client, tmp_path / "vendors", force=True)
+        exporter.export()
+        client.download_file.reset_mock()
+        client.get_file_md5.return_value = "0" * 32
+        exporter.force = False
+        with patch("builtins.input", return_value="n"):
+            exporter.export()
+        client.download_file.assert_not_called()
+
     def test_downloads_files(self, tmp_path: Path) -> None:
         client = _setup_client(
             list_response=[{"id": 41}],
@@ -409,6 +457,7 @@ class TestDocumentDownloads:
         assert (doc_dir / "dpa-audit.pdf").exists()
         assert (doc_dir / "certificate.pdf").exists()
         assert (doc_dir / "dpa-audit.pdf").read_bytes() == b"fake file content"
+        client.get_file_md5.assert_not_called()
 
     def test_no_downloads_when_no_docs(self, tmp_path: Path) -> None:
         client = _setup_client(

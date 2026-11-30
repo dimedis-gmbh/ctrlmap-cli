@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Optional
 
 import requests
@@ -115,6 +116,25 @@ class CtrlMapClient:
             },
         )
 
+    def get_file_md5(self, url: str) -> Optional[str]:
+        """Probe an attachment's ETag without downloading its body.
+
+        Multipart and other non-MD5 ETags cannot be compared to local MD5s.
+        An unsuccessful probe falls back to the normal download flow.
+        """
+        try:
+            with requests.get(
+                url, headers={"Range": "bytes=0-0"}, stream=True, timeout=120,
+            ) as response:
+                if response.status_code not in (200, 206):
+                    return None
+                etag = response.headers.get("ETag", "").strip().strip('"')
+                if re.fullmatch(r"[0-9a-fA-F]{32}", etag):
+                    return etag.lower()
+        except requests.RequestException:
+            pass
+        return None
+
     def download_file(self, url: str) -> bytes:
         """Download a file from a URL (e.g. pre-signed S3 URL).
 
@@ -158,7 +178,7 @@ class CtrlMapClient:
         if response.status_code in (401, 403):
             raise AuthenticationError(
                 "Authentication failed. Your bearer token may have expired. "
-                "Run ctrlmap-cli --init to set a new token."
+                "Run ctrlmap-cli init API_URL to set a new token."
             )
         if response.status_code == 404:
             raise ApiError(
