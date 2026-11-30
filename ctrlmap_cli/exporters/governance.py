@@ -40,6 +40,7 @@ class GovernanceExporter(BaseExporter):
             doc = self._parse_document(detail, controls_raw, requirements_raw)
             file_stem = doc.code or f"GOV-{doc.id}"
             self._export_document(file_stem, doc)
+            self._export_activities(file_stem, doc.id, "governance")
             documents.append(doc)
             codes.append(file_stem)
 
@@ -78,6 +79,7 @@ class GovernanceExporter(BaseExporter):
         doc = self._parse_document(detail, controls_raw, requirements_raw)
         file_stem = doc.code or f"GOV-{doc.id}"
         self._export_document(file_stem, doc)
+        self._export_activities(file_stem, doc.id, "governance")
 
         self._rebuild_index(raw_list)
         self._log(f"Exporting governance... {file_stem} done")

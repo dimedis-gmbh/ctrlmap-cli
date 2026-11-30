@@ -78,6 +78,7 @@ def _setup_client(
 
     client.post.side_effect = fake_post
     client.get.side_effect = fake_get
+    client.get_activities.return_value = []
     return client
 
 

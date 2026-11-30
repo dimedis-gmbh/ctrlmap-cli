@@ -168,6 +168,7 @@ class TestPoliciesExporter:
         client = MagicMock()
         client.list_policies.return_value = list_items
         client.get_policy.side_effect = lambda policy_id: details.get(policy_id, {})
+        client.get_activities.return_value = []
         return client
 
     @staticmethod
@@ -229,6 +230,7 @@ class TestProceduresExporter:
         client.get_procedure.side_effect = lambda pid: details.get(pid, {})
         client.get_procedure_controls.return_value = []
         client.get_procedure_requirements.return_value = []
+        client.get_activities.return_value = []
         return client
 
     @staticmethod
@@ -287,6 +289,7 @@ class TestRisksExporter:
         client.list_risks.return_value = {"riskDTOS": list_items}
         client.get_risk.side_effect = lambda rid: details.get(rid, {})
         client.get_risk_areas.return_value = []
+        client.get_activities.return_value = []
         return client
 
     def test_export_calls_expected_endpoint(self, tmp_path: Path) -> None:

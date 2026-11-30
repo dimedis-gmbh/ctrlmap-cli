@@ -224,6 +224,7 @@ class VendorsExporter(BaseExporter):
             code_number = doc.code.replace("VND-", "") if doc.code.startswith("VND-") else str(doc.id)
             file_stem = f"VND-{code_number}"
             self._export_document(file_stem, doc)
+            self._export_activities(file_stem, doc.id, "vendor")
             documents.append(doc)
             codes.append(file_stem)
 
@@ -284,6 +285,7 @@ class VendorsExporter(BaseExporter):
         code_number = doc.code.replace("VND-", "") if doc.code.startswith("VND-") else str(doc.id)
         file_stem = f"VND-{code_number}"
         self._export_document(file_stem, doc)
+        self._export_activities(file_stem, doc.id, "vendor")
 
         self._rebuild_index(raw_list)
         self._log(f"Exporting vendors... {file_stem} done")

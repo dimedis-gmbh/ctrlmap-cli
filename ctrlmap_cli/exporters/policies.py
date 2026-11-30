@@ -31,6 +31,7 @@ class PoliciesExporter(BaseExporter):
             doc = self._parse_document(detail)
             file_stem = doc.code or f"POL-{doc.id}"
             self._export_document(file_stem, doc)
+            self._export_activities(file_stem, doc.id, "policy")
             documents.append(doc)
             codes.append(file_stem)
 
@@ -65,6 +66,7 @@ class PoliciesExporter(BaseExporter):
         doc = self._parse_document(detail)
         file_stem = doc.code or f"POL-{doc.id}"
         self._export_document(file_stem, doc)
+        self._export_activities(file_stem, doc.id, "policy")
 
         self._rebuild_index(raw_list)
         self._log(f"Exporting policies... {file_stem} done")

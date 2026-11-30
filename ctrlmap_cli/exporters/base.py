@@ -3,12 +3,14 @@ from __future__ import annotations
 import re
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
+from urllib.parse import unquote
 
 import yaml
 
 from ctrlmap_cli.client import CtrlMapClient
 from ctrlmap_cli.formatters.json_formatter import JsonFormatter
+from ctrlmap_cli.models.activities import ActivityEntry
 
 
 class BaseExporter(ABC):
@@ -84,6 +86,77 @@ class BaseExporter(ABC):
             f"Invalid item code '{code}'. "
             f"Expected '{prefix}-<number>' or just a number."
         )
+
+    _MAX_ACTIVITY_VALUE_LENGTH = 500
+
+    @staticmethod
+    def _clean_activity_value(value: str) -> str:
+        """Decode double-URL-encoded HTML values to truncated plain text."""
+        if "%25" not in value:
+            return value
+        decoded = unquote(unquote(value))
+        plain = re.sub(r"<[^>]+>", " ", decoded)
+        plain = plain.replace("\u00ad", "").replace("&nbsp;", " ")
+        plain = re.sub(r"\s+", " ", plain).strip()
+        if len(plain) > BaseExporter._MAX_ACTIVITY_VALUE_LENGTH:
+            plain = plain[:BaseExporter._MAX_ACTIVITY_VALUE_LENGTH] + "..."
+        return plain
+
+    def _export_activities(
+        self, file_stem: str, entity_id: int, entity_type: str,
+    ) -> None:
+        """Fetch and write audit-trail activities as YAML."""
+        raw_entries: List[Dict[str, Any]] = self.client.get_activities(
+            entity_id, entity_type,
+        )
+        if not raw_entries:
+            return
+
+        entries: List[ActivityEntry] = []
+        for raw in raw_entries:
+            if not isinstance(raw, dict):
+                continue
+            entry = ActivityEntry(
+                audit_action_type=str(raw.get("auditActionType", "")),
+                createdate=str(raw.get("createdate", "")),
+                actiondetails=str(raw.get("actiondetails", "")),
+                username=str(raw.get("username", "")),
+            )
+            attr = raw.get("attributeName")
+            if attr is not None:
+                entry.attribute_name = str(attr)
+            old = raw.get("oldValue")
+            if old is not None:
+                entry.old_value = self._clean_activity_value(str(old))
+            new = raw.get("newValue")
+            if new is not None:
+                entry.new_value = self._clean_activity_value(str(new))
+            entries.append(entry)
+
+        # Sort newest first
+        entries.sort(key=lambda e: e.createdate, reverse=True)
+
+        # Convert to list of dicts, omitting None values
+        data: List[Dict[str, str]] = []
+        for entry in entries:
+            d: Dict[str, str] = {
+                "audit_action_type": entry.audit_action_type,
+            }
+            if entry.attribute_name is not None:
+                d["attribute_name"] = entry.attribute_name
+            if entry.old_value is not None:
+                d["old_value"] = entry.old_value
+            if entry.new_value is not None:
+                d["new_value"] = entry.new_value
+            d["createdate"] = entry.createdate
+            d["actiondetails"] = entry.actiondetails
+            d["username"] = entry.username
+            data.append(d)
+
+        yaml_path = self.output_dir / f"{file_stem}-activities.yaml"
+        if self._should_write(yaml_path):
+            with open(yaml_path, "w", encoding="utf-8") as f:
+                yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
 
     def _read_local_frontmatter(self) -> Dict[str, Dict[str, Any]]:
         """Read YAML frontmatter from all .md files in output_dir (except index.md).

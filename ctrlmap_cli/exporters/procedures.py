@@ -29,6 +29,7 @@ class ProceduresExporter(BaseExporter):
             doc = self._parse_document(detail, controls_raw, requirements_raw)
             file_stem = doc.code or f"PRO-{doc.id}"
             self._export_document(file_stem, doc)
+            self._export_activities(file_stem, doc.id, "procedure")
             documents.append(doc)
             codes.append(file_stem)
 
@@ -65,6 +66,7 @@ class ProceduresExporter(BaseExporter):
         doc = self._parse_document(detail, controls_raw, requirements_raw)
         file_stem = doc.code or f"PRO-{doc.id}"
         self._export_document(file_stem, doc)
+        self._export_activities(file_stem, doc.id, "procedure")
 
         self._rebuild_index(raw_list)
         self._log(f"Exporting procedures... {file_stem} done")

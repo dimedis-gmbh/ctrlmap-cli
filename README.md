@@ -32,6 +32,7 @@ human-readable data formats (Markdown and JSON). You can export
 - Procedures
 - Risk Register
 - Vendor Register (including document downloads, quick assessments, risks & action items)
+- Audit trail (aka Activities) of all above-mentioned documents
 
 ## Usage
 

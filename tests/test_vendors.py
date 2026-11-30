@@ -156,6 +156,7 @@ def _setup_client(
     client.get_vendor_contacts.return_value = contacts or []
     client.get_vendor_quick_assessment.return_value = quick_assessment or {}
     client.download_file.return_value = b"fake file content"
+    client.get_activities.return_value = []
     return client
 
 

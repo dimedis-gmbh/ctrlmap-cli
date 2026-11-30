@@ -100,6 +100,12 @@ class CtrlMapClient:
     def get_vendor_contacts(self, vendor_id: int) -> Any:
         return self.get("/vendor/contacts", params={"vendorId": str(vendor_id)})
 
+    def get_activities(self, entity_id: int, entity_type: str) -> Any:
+        return self.get("/audittrail", params={
+            "entityId": str(entity_id),
+            "entityType": entity_type,
+        })
+
     def get_vendor_quick_assessment(self, assessment_id: int, link_id: int) -> Any:
         return self.get(
             "/vendor/question/checklist",

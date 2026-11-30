@@ -65,6 +65,7 @@ def _setup_client(
     client = MagicMock()
 
     client.list_policies.return_value = list_items
+    client.get_activities.return_value = []
 
     def fake_get_policy(policy_id: int) -> Any:
         return details.get(policy_id, {})

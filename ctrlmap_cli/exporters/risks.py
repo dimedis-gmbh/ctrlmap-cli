@@ -48,6 +48,7 @@ class RisksExporter(BaseExporter):
             doc = self._parse_document(detail, areas_raw)
             file_stem = doc.code or f"RSK-{doc.id}"
             self._export_document(file_stem, doc)
+            self._export_activities(file_stem, doc.id, "risk")
             documents.append(doc)
             codes.append(file_stem)
 
@@ -97,6 +98,7 @@ class RisksExporter(BaseExporter):
         doc = self._parse_document(found_detail, areas_raw)
         file_stem = doc.code or f"RSK-{doc.id}"
         self._export_document(file_stem, doc)
+        self._export_activities(file_stem, doc.id, "risk")
 
         self._rebuild_index(raw_list)
         self._log(f"Exporting risks... {file_stem} done")

@@ -67,6 +67,7 @@ def _setup_client(
     client.get_procedure.side_effect = lambda pid: details.get(pid, {})
     client.get_procedure_controls.side_effect = lambda pid: controls.get(pid, [])
     client.get_procedure_requirements.side_effect = lambda pid: requirements.get(pid, [])
+    client.get_activities.return_value = []
     return client
 
 

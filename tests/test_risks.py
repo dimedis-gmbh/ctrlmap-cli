@@ -115,6 +115,7 @@ def _setup_client(
     client.list_risks.return_value = list_response
     client.get_risk.return_value = detail or {}
     client.get_risk_areas.return_value = areas or []
+    client.get_activities.return_value = []
     return client
 
 
