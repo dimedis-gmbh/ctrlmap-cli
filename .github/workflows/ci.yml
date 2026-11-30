@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python-version: ["3.9", "3.11", "3.13"]
@@ -36,7 +36,7 @@ jobs:
           python -m pytest tests/ --cov=ctrlmap_cli --cov-report=term-missing --cov-fail-under=75
 
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: test
     strategy:
       matrix:
