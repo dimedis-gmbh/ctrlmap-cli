@@ -31,7 +31,7 @@ def read_config(directory: Path) -> AppConfig:
     path = directory / CONFIG_FILENAME
     if not path.is_file():
         raise ConfigError(
-            "Configuration not found. Run ctrlmap-cli --init first."
+            "Configuration not found. Run ctrlmap-cli init API_URL first."
         )
 
     cp = configparser.ConfigParser()
@@ -40,7 +40,7 @@ def read_config(directory: Path) -> AppConfig:
     except configparser.Error as exc:
         raise ConfigError(
             f"Invalid configuration format in {CONFIG_FILENAME}. "
-            "Run ctrlmap-cli --init to reconfigure."
+            "Run ctrlmap-cli init API_URL to reconfigure."
         ) from exc
 
     if not cp.has_section(_SECTION):
@@ -52,7 +52,7 @@ def read_config(directory: Path) -> AppConfig:
         if not cp.has_option(_SECTION, key) or not cp.get(_SECTION, key).strip():
             raise ConfigError(
                 f"Invalid configuration: missing or empty '{key}' in {CONFIG_FILENAME}. "
-                "Run ctrlmap-cli --init to reconfigure."
+                "Run ctrlmap-cli init API_URL to reconfigure."
             )
 
     return AppConfig(

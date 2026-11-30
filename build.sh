@@ -24,9 +24,14 @@ mv "${INIT_PY}.tmp" "${INIT_PY}"
 
 echo "Installing dependencies..."
 "${PYTHON}" -m pip install \
-    requests PyYAML markdownify \
+    --requirement "${SCRIPT_DIR}/requirements.txt" \
+    --python-version 3.9 \
+    --only-binary=:all: \
     --target "${BUILD_DIR}" \
     --quiet
+
+# Native wheels cannot be imported directly from a zipapp (e.g. optional PyYAML C bindings).
+find "${BUILD_DIR}" -type f \( -name '*.so' -o -name '*.pyd' -o -name '*.pyc' \) -delete
 
 echo "Building zipapp..."
 "${PYTHON}" -m zipapp \

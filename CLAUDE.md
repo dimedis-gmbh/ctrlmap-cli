@@ -14,7 +14,7 @@ Distributed as a single-file Python zip-app. Requires Python 3.9+.
 ctrlmap-cli/
 ├── ctrlmap_cli/          # Source code (Python package)
 │   ├── __main__.py       # Zipapp entry point
-│   ├── cli.py            # argparse-based CLI
+│   ├── cli.py            # Typer command groups and CLI orchestration
 │   ├── config.py         # .ctrlmap-cli.ini via configparser
 │   ├── client.py         # HTTP client wrapping requests
 │   ├── exceptions.py     # User-friendly exception hierarchy
@@ -47,7 +47,9 @@ python -m ctrlmap_cli --help
 
 ## Architecture
 
-- **CLI layer** (`cli.py`): `argparse` handles `--init`, `--copy-all`, plural bulk-export flags (`--copy-govs`, `--copy-pols`, `--copy-pros`, `--copy-risks`, `--copy-vendors`), and singular single-item flags (`--copy-gov CODE`, `--copy-pol CODE`, `--copy-pro CODE`, `--copy-risk CODE`, `--copy-vendor CODE`). No subcommands — all flags are mutually exclusive.
+- **CLI layer** (`cli.py`): Typer provides `init API_URL`, `export-all`, and domain groups
+  (`governance`, `policies`, `procedures`, `risks`, `vendors`). Each group has `export [CODE]`;
+  omitting CODE exports all items. Export options follow the command. Legacy action flags are removed.
 - **HTTP client** (`client.py`): Wraps `requests.Session` with bearer token auth + `x-authprovider`/`x-tenanturi` headers. Maps HTTP errors to user-friendly exception subclasses.
 - **Config** (`config.py`): Reads/writes `.ctrlmap-cli.ini` via `configparser`. Config stored as an `AppConfig` dataclass.
 - **Exporters** (`exporters/`): One class per ControlMap domain (policies, governance, procedures, risks), all inheriting `BaseExporter`. Each fetches from the API, parses into dataclasses, and writes via formatters.
@@ -56,8 +58,9 @@ python -m ctrlmap_cli --help
 
 ## Key Decisions
 
-- **External dependencies**: `requests`, `PyYAML`, and `markdownify` (bundled into zipapp via `pip install --target`).
-- **stdlib for everything else**: `argparse`, `configparser`, `dataclasses`, `json`, `getpass`.
+- **External dependencies**: `requests`, `PyYAML`, `markdownify`, and Typer with its dependencies
+  (bundled from `requirements.txt` via `pip install --target`, resolved for Python 3.9).
+- **stdlib for everything else**: `configparser`, `dataclasses`, `json`, `getpass`.
 - **Python 3.9 compatibility**: No walrus operators in complex expressions, no `str | None` union syntax, use `from __future__ import annotations` or `typing.Optional`.
 - **OOP with dataclasses**: API response data modeled as dataclasses, not raw dicts. Type hints on all function signatures.
 - **No virtual env**: The project is designed to run without a venv. Dependencies are bundled at build time.

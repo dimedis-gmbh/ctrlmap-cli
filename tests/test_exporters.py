@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from ctrlmap_cli.cli import _SUBDIRS
 from ctrlmap_cli.exporters.base import BaseExporter
 from ctrlmap_cli.exporters.policies import PoliciesExporter
 from ctrlmap_cli.exporters.procedures import ProceduresExporter
@@ -363,7 +364,7 @@ class TestCliExportWiring:
         monkeypatch.setattr("ctrlmap_cli.cli.ProceduresExporter", MagicMock())
         monkeypatch.setattr("ctrlmap_cli.cli.RisksExporter", MagicMock())
 
-        with patch("sys.argv", ["ctrlmap-cli", "--copy-govs"]):
+        with patch("sys.argv", ["ctrlmap-cli", "governance", "export"]):
             from ctrlmap_cli.cli import main
             main()
 
@@ -379,7 +380,7 @@ class TestCliExportWiring:
 
         monkeypatch.setattr("ctrlmap_cli.cli.GovernanceExporter", gov_cls)
 
-        with patch("sys.argv", ["ctrlmap-cli", "--copy-gov", "GOV-1"]):
+        with patch("sys.argv", ["ctrlmap-cli", "governance", "export", "GOV-1"]):
             from ctrlmap_cli.cli import main
             main()
 
@@ -413,7 +414,7 @@ class TestCliExportWiring:
         monkeypatch.setattr("ctrlmap_cli.cli.RisksExporter", risk_cls)
         monkeypatch.setattr("ctrlmap_cli.cli.VendorsExporter", vendor_cls)
 
-        with patch("sys.argv", ["ctrlmap-cli", "--copy-all"]):
+        with patch("sys.argv", ["ctrlmap-cli", "export-all"]):
             from ctrlmap_cli.cli import main
             main()
 
@@ -430,6 +431,29 @@ class TestCliExportWiring:
         risk_instance.export.assert_called_once()
         vendor_instance.export.assert_called_once()
 
+    def test_export_all_forwards_export_options(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    ) -> None:
+        client = self._setup_cli(monkeypatch, tmp_path)
+        exporters = {
+            name: MagicMock(return_value=MagicMock())
+            for name in (
+                "GovernanceExporter", "PoliciesExporter", "ProceduresExporter",
+                "RisksExporter", "VendorsExporter",
+            )
+        }
+        for name, exporter in exporters.items():
+            monkeypatch.setattr(f"ctrlmap_cli.cli.{name}", exporter)
+
+        with patch("sys.argv", ["ctrlmap-cli", "export-all", "--force", "--keep-raw-json"]):
+            from ctrlmap_cli.cli import main
+            main()
+
+        kwargs = {"force": True, "keep_raw_json": True}
+        for (name, exporter), subdir in zip(exporters.items(), _SUBDIRS):
+            exporter.assert_called_once_with(client, tmp_path / subdir, **kwargs)
+            exporter.return_value.export.assert_called_once()
+
     def test_force_and_keep_raw_json_passed_to_exporters(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -442,7 +466,7 @@ class TestCliExportWiring:
         monkeypatch.setattr("ctrlmap_cli.cli.ProceduresExporter", MagicMock())
         monkeypatch.setattr("ctrlmap_cli.cli.RisksExporter", MagicMock())
 
-        with patch("sys.argv", ["ctrlmap-cli", "--copy-govs", "--force", "--keep-raw-json"]):
+        with patch("sys.argv", ["ctrlmap-cli", "governance", "export", "--force", "--keep-raw-json"]):
             from ctrlmap_cli.cli import main
             main()
 
@@ -461,7 +485,7 @@ class TestCliExportWiring:
 
         monkeypatch.setattr("ctrlmap_cli.cli.ProceduresExporter", pro_cls)
 
-        with patch("sys.argv", ["ctrlmap-cli", "--copy-pro", "PRO-3"]):
+        with patch("sys.argv", ["ctrlmap-cli", "procedures", "export", "PRO-3"]):
             from ctrlmap_cli.cli import main
             main()
 
@@ -481,7 +505,7 @@ class TestCliExportWiring:
 
         monkeypatch.setattr("ctrlmap_cli.cli.RisksExporter", risk_cls)
 
-        with patch("sys.argv", ["ctrlmap-cli", "--copy-risk", "RSK-5"]):
+        with patch("sys.argv", ["ctrlmap-cli", "risks", "export", "RSK-5"]):
             from ctrlmap_cli.cli import main
             main()
 
@@ -501,7 +525,7 @@ class TestCliExportWiring:
 
         monkeypatch.setattr("ctrlmap_cli.cli.VendorsExporter", vendor_cls)
 
-        with patch("sys.argv", ["ctrlmap-cli", "--copy-vendor", "VND-17"]):
+        with patch("sys.argv", ["ctrlmap-cli", "vendors", "export", "VND-17"]):
             from ctrlmap_cli.cli import main
             main()
 

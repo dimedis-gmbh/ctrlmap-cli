@@ -4,211 +4,155 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import List
 from unittest.mock import patch
 
 import pytest
+from typer.testing import CliRunner
 
-from ctrlmap_cli.cli import main, _build_parser, _SUBDIRS
+from ctrlmap_cli import __version__
+from ctrlmap_cli.cli import app, main, _SUBDIRS
 from ctrlmap_cli.config import CONFIG_FILENAME, read_config
 from ctrlmap_cli.exceptions import ConfigError
 
-
-class TestNoArgs:
-    def test_no_args_prints_help(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("sys.argv", ["ctrlmap-cli"]):
-            main()
-        captured = capsys.readouterr()
-        assert "usage:" in captured.out.lower()
+runner = CliRunner()
+DOMAINS = ["governance", "policies", "procedures", "risks", "vendors"]
 
 
-class TestInit:
-    def test_init_creates_config_and_dirs(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        with patch("sys.argv", ["ctrlmap-cli", "--init", "https://api.eu.ctrlmap.com/"]), \
-             patch("ctrlmap_cli.cli.getpass.getpass", return_value="my-token"), \
-             patch("builtins.input", return_value="dime2"):
-            main()
+@pytest.mark.parametrize("args", [
+    [], ["--help"], ["-h"], ["init", "-h"], ["export-all", "-h"],
+] + [[name] for name in DOMAINS]
+                         + [[name, alias] for name in DOMAINS for alias in ("-h", "--help")]
+                         + [[name, "export", alias] for name in DOMAINS for alias in ("-h", "--help")])
+def test_help_needs_no_config(args: List[str]) -> None:
+    with patch("ctrlmap_cli.cli.read_config") as config:
+        result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "Usage:" in result.output
+    config.assert_not_called()
 
+
+def test_version() -> None:
+    with patch("ctrlmap_cli.cli.read_config") as config:
+        result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0
+    assert result.output.strip() == f"ctrlmap-cli {__version__}"
+    config.assert_not_called()
+
+
+@pytest.mark.parametrize("args", [
+    ["--copy-all"], ["--init", "https://api.example.com"], ["unknown"],
+    ["policies", "export", "GOV-1"], ["policies", "export", "bad"],
+    ["policies", "export", "POL-1", "POL-2"], ["--force", "export-all"],
+    ["init"], ["export-all", "--unknown"],
+])
+def test_invalid_arguments(args: List[str]) -> None:
+    with patch("ctrlmap_cli.cli.read_config") as config:
+        result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    config.assert_not_called()
+
+
+@pytest.mark.parametrize("domain,prefix,exporter,subdir", [
+    ("governance", "GOV", "GovernanceExporter", "govs"),
+    ("policies", "POL", "PoliciesExporter", "pols"),
+    ("procedures", "PRO", "ProceduresExporter", "pros"),
+    ("risks", "RSK", "RisksExporter", "risks"),
+    ("vendors", "VND", "VendorsExporter", "vendors"),
+])
+@pytest.mark.parametrize("code", [None, "3", "full"])
+def test_export_routing(
+    domain: str, prefix: str, exporter: str, subdir: str, code: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    args = [domain, "export"]
+    if code is not None:
+        args.append(f"{prefix}-3" if code == "full" else code)
+    args.extend(["--force", "--keep-raw-json"])
+    with patch("ctrlmap_cli.cli.read_config"), patch("ctrlmap_cli.cli.CtrlMapClient") as client, \
+            patch(f"ctrlmap_cli.cli.{exporter}") as cls:
+        result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.exception
+    cls.assert_called_once_with(client.return_value, tmp_path / subdir, force=True, keep_raw_json=True)
+    if code is None:
+        cls.return_value.export.assert_called_once_with()
+    else:
+        cls.return_value.export_single.assert_called_once_with(f"{prefix}-3")
+
+
+@pytest.mark.parametrize("args", [["export-all"]] + [[name, "export"] for name in DOMAINS])
+def test_export_requires_config(args: List[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, args)
+    assert result.exit_code != 0
+    assert isinstance(result.exception, ConfigError)
+
+
+def test_init(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "govs").mkdir()
+    with patch("ctrlmap_cli.cli.getpass.getpass", return_value="example-token"), \
+            patch("builtins.input", return_value="example"):
+        result = runner.invoke(app, ["init", "https://api.example.com"])
+    assert result.exit_code == 0, result.exception
+    assert "Configuration saved" in result.output
+    assert "Created directories" in result.output
+    for subdir in _SUBDIRS:
+        assert (tmp_path / subdir).is_dir()
+    config = read_config(tmp_path)
+    assert config.api_url == "https://api.example.com/"
+    assert config.bearer_token == "example-token"
+    assert config.tenant_uri == "example"
+
+
+@pytest.mark.parametrize("url,token,tenant,message", [
+    ("http://api.example.com", "token", "example", "must start with https://"),
+    ("https://api.example.com", "", "example", "Bearer token cannot be empty"),
+    ("https://api.example.com", "token", "", "Tenant ID cannot be empty"),
+])
+def test_init_errors(url: str, token: str, tenant: str, message: str) -> None:
+    with patch("ctrlmap_cli.cli.getpass.getpass", return_value=token), \
+            patch("builtins.input", return_value=tenant):
+        result = runner.invoke(app, ["init", url])
+    assert isinstance(result.exception, ConfigError)
+    assert message in str(result.exception)
+
+
+def test_main_usage_error() -> None:
+    with patch("sys.argv", ["ctrlmap-cli", "unknown"]), pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize("exception", [KeyboardInterrupt, EOFError])
+def test_main_interrupt(exception: type) -> None:
+    with patch("sys.argv", ["ctrlmap-cli", "init", "https://api.example.com"]), \
+            patch("ctrlmap_cli.cli.getpass.getpass", side_effect=exception), \
+            pytest.raises(KeyboardInterrupt):
+        main()
+
+
+def test_shell_completion() -> None:
+    with patch("shellingham.detect_shell", return_value=("bash", "/bin/bash")):
+        result = runner.invoke(app, ["--show-completion"])
+    assert result.exit_code == 0, result.exception
+    assert "complete" in result.output
+
+
+@pytest.mark.parametrize("operation", ["init", "missing-config"])
+def test_subprocess(operation: str, tmp_path: Path) -> None:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    args = ["init", "https://api.example.com"] if operation == "init" else ["policies", "export"]
+    completed = subprocess.run(
+        [sys.executable, "-m", "ctrlmap_cli", *args], cwd=tmp_path, env=env,
+        input="example-token\nexample\n", text=True, capture_output=True, check=False,
+    )
+    assert "Traceback" not in completed.stderr
+    if operation == "init":
+        assert completed.returncode == 0, completed.stderr
         assert (tmp_path / CONFIG_FILENAME).is_file()
-        for subdir in _SUBDIRS:
-            assert (tmp_path / subdir).is_dir()
-
-        config = read_config(tmp_path)
-        assert config.api_url == "https://api.eu.ctrlmap.com/"
-        assert config.bearer_token == "my-token"
-        assert config.tenant_uri == "dime2"
-
-    def test_init_prints_success(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        with patch("sys.argv", ["ctrlmap-cli", "--init", "https://api.eu.ctrlmap.com/"]), \
-             patch("ctrlmap_cli.cli.getpass.getpass", return_value="tok"), \
-             patch("builtins.input", return_value="t1"):
-            main()
-        captured = capsys.readouterr()
-        assert "Configuration saved" in captured.out
-        assert "Created directories" in captured.out
-
-    def test_init_url_normalized(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        with patch("sys.argv", ["ctrlmap-cli", "--init", "https://api.eu.ctrlmap.com"]), \
-             patch("ctrlmap_cli.cli.getpass.getpass", return_value="tok"), \
-             patch("builtins.input", return_value="t1"):
-            main()
-        config = read_config(tmp_path)
-        assert config.api_url == "https://api.eu.ctrlmap.com/"
-
-    def test_init_existing_dirs_no_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        (tmp_path / "govs").mkdir()
-        with patch("sys.argv", ["ctrlmap-cli", "--init", "https://api.eu.ctrlmap.com/"]), \
-             patch("ctrlmap_cli.cli.getpass.getpass", return_value="tok"), \
-             patch("builtins.input", return_value="t1"):
-            main()
-        assert (tmp_path / "govs").is_dir()
-
-
-class TestInitErrors:
-    def test_invalid_url_scheme(self) -> None:
-        with patch("sys.argv", ["ctrlmap-cli", "--init", "http://api.example.com/"]):
-            with pytest.raises(ConfigError, match="must start with https://"):
-                main()
-
-    def test_empty_bearer_token(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        with patch("sys.argv", ["ctrlmap-cli", "--init", "https://api.example.com/"]), \
-             patch("ctrlmap_cli.cli.getpass.getpass", return_value=""):
-            with pytest.raises(ConfigError, match="Bearer token cannot be empty"):
-                main()
-
-    def test_empty_tenant_uri(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        with patch("sys.argv", ["ctrlmap-cli", "--init", "https://api.example.com/"]), \
-             patch("ctrlmap_cli.cli.getpass.getpass", return_value="tok"), \
-             patch("builtins.input", return_value=""):
-            with pytest.raises(ConfigError, match="Tenant ID cannot be empty"):
-                main()
-
-
-class TestCopyFlagsRequireConfig:
-    @pytest.mark.parametrize("flag", [
-        "--copy-all", "--copy-govs", "--copy-pols",
-        "--copy-pros", "--copy-risks", "--copy-vendors",
-    ])
-    def test_plural_flags_fail_without_config(
-        self, flag: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        with patch("sys.argv", ["ctrlmap-cli", flag]):
-            with pytest.raises(ConfigError):
-                main()
-
-    @pytest.mark.parametrize("flag,code", [
-        ("--copy-gov", "GOV-1"),
-        ("--copy-pol", "POL-1"),
-        ("--copy-pro", "PRO-1"),
-        ("--copy-risk", "RSK-1"),
-        ("--copy-vendor", "VND-1"),
-    ])
-    def test_singular_flags_fail_without_config(
-        self, flag: str, code: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.chdir(tmp_path)
-        with patch("sys.argv", ["ctrlmap-cli", flag, code]):
-            with pytest.raises(ConfigError):
-                main()
-
-
-class TestParserArgStructure:
-    """Test that the parser accepts the correct argument structures."""
-
-    def test_plural_flags_are_store_true(self) -> None:
-        parser = _build_parser()
-        for flag in ("--copy-govs", "--copy-pols", "--copy-pros", "--copy-risks", "--copy-vendors"):
-            args = parser.parse_args([flag])
-            attr = flag.lstrip("-").replace("-", "_")
-            assert getattr(args, attr) is True
-
-    def test_singular_flags_accept_code_value(self) -> None:
-        parser = _build_parser()
-        for flag, attr, code in [
-            ("--copy-gov", "copy_gov", "GOV-1"),
-            ("--copy-pol", "copy_pol", "POL-4"),
-            ("--copy-pro", "copy_pro", "PRO-3"),
-            ("--copy-risk", "copy_risk", "RSK-5"),
-            ("--copy-vendor", "copy_vendor", "VND-17"),
-        ]:
-            args = parser.parse_args([flag, code])
-            assert getattr(args, attr) == code
-
-    def test_singular_flags_accept_numeric_code(self) -> None:
-        parser = _build_parser()
-        args = parser.parse_args(["--copy-gov", "1"])
-        assert args.copy_gov == "1"
-
-    def test_singular_flags_require_value(self) -> None:
-        parser = _build_parser()
-        with pytest.raises(SystemExit):
-            parser.parse_args(["--copy-gov"])
-
-    def test_mutual_exclusivity(self) -> None:
-        parser = _build_parser()
-        with pytest.raises(SystemExit):
-            parser.parse_args(["--copy-govs", "--copy-pols"])
-
-    def test_mutual_exclusivity_singular_and_plural(self) -> None:
-        parser = _build_parser()
-        with pytest.raises(SystemExit):
-            parser.parse_args(["--copy-govs", "--copy-pol", "POL-1"])
-
-    def test_copy_all_is_mutually_exclusive_with_singular(self) -> None:
-        parser = _build_parser()
-        with pytest.raises(SystemExit):
-            parser.parse_args(["--copy-all", "--copy-gov", "GOV-1"])
-
-    def test_defaults_are_none_or_false(self) -> None:
-        parser = _build_parser()
-        args = parser.parse_args([])
-        assert args.copy_govs is False
-        assert args.copy_gov is None
-        assert args.copy_pols is False
-        assert args.copy_pol is None
-        assert args.copy_all is False
-
-
-class TestInitSubprocess:
-    def test_python_m_init_creates_config_and_dirs(self, tmp_path: Path) -> None:
-        repo_root = Path(__file__).resolve().parents[1]
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(repo_root)
-        completed = subprocess.run(
-            [sys.executable, "-m", "ctrlmap_cli", "--init", "https://api.eu.ctrlmap.com/"],
-            cwd=tmp_path,
-            env=env,
-            input="token-from-stdin\ndime2\n",
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-
-        assert completed.returncode == 0
-        assert (tmp_path / CONFIG_FILENAME).is_file()
-        for subdir in _SUBDIRS:
-            assert (tmp_path / subdir).is_dir()
-
-        cfg = read_config(tmp_path)
-        assert cfg.api_url == "https://api.eu.ctrlmap.com/"
-        assert cfg.bearer_token == "token-from-stdin"
-        assert cfg.tenant_uri == "dime2"
+    else:
+        assert completed.returncode == 1
+        assert "ctrlmap-cli init" in completed.stderr

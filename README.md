@@ -44,7 +44,7 @@ human-readable data formats (Markdown and JSON). You can export
 - Go to an empty folder and make it the folder where ControlMap documents are mirrored to.
   Your API URL of ControlMap is required. E.g. `https://api.eu.ctrlmap.com`
   ```bash
-  ctrlmap-cli --init https://<CONTROLMAP-API-URL>/
+   ctrlmap-cli init https://<CONTROLMAP-API-URL>/
   ```
   You will be asked interactively for the bearer token. Your input will not be displayed on the console.
   This step will create the file `.ctrlmap-cli.ini` and the basic folder structure.
@@ -58,19 +58,36 @@ human-readable data formats (Markdown and JSON). You can export
   └── vendors/
   ```
 - Now you can export all data or individual categories:
-  - `ctrlmap-cli --copy-all` — export everything
-  - `ctrlmap-cli --copy-govs` — all governance documents
-  - `ctrlmap-cli --copy-pols` — all policies
-  - `ctrlmap-cli --copy-pros` — all procedures
-  - `ctrlmap-cli --copy-risks` — all risks
-  - `ctrlmap-cli --copy-vendors` — all vendors
+  - `ctrlmap-cli export-all` — export everything
+  - `ctrlmap-cli governance export` — all governance documents
+  - `ctrlmap-cli policies export` — all policies
+  - `ctrlmap-cli procedures export` — all procedures
+  - `ctrlmap-cli risks export` — all risks
+  - `ctrlmap-cli vendors export` — all vendors
 - Or export a single item by its code:
-  - `ctrlmap-cli --copy-gov GOV-1` — one governance document
-  - `ctrlmap-cli --copy-pol POL-5` — one policy
-  - `ctrlmap-cli --copy-pro PRO-3` — one procedure
-  - `ctrlmap-cli --copy-risk RSK-66` — one risk
-  - `ctrlmap-cli --copy-vendor VND-17` — one vendor
+  - `ctrlmap-cli governance export GOV-1` — one governance document
+  - `ctrlmap-cli policies export POL-5` — one policy
+  - `ctrlmap-cli procedures export PRO-3` — one procedure
+  - `ctrlmap-cli risks export RSK-66` — one risk
+  - `ctrlmap-cli vendors export VND-17` — one vendor
   Single-item export updates the category index file automatically.
 - Optional flags:
   - `--force` — overwrite existing files without confirmation
   - `--keep-raw-json` — also write raw JSON files alongside Markdown
+
+Place export options after the command, for example `ctrlmap-cli policies export POL-5 --force`.
+Numeric codes also work: `ctrlmap-cli policies export 5`.
+Run `ctrlmap-cli --help` or `ctrlmap-cli policies export --help` for command-specific help.
+Run `ctrlmap-cli --show-completion` to print a completion script for your detected shell, or
+`ctrlmap-cli --install-completion` to install completion for your detected shell. In environments
+where Typer cannot detect the shell, generate a script explicitly, for example
+`_CTRLMAP_CLI_COMPLETE=source_bash ctrlmap-cli > ctrlmap-cli-completion.bash`, then source that
+file from your shell configuration.
+
+### Migration from action flags
+
+The Typer interface replaces the previous flags; legacy flags are no longer accepted.
+Replace `--init URL` with `init URL`, `--copy-all` with `export-all`, and
+`--copy-pols` / `--copy-pol CODE` with `policies export` / `policies export CODE`.
+Use the corresponding domain commands above for other exports. Update external scripts accordingly.
+Configuration files and export directories are unchanged.

@@ -39,6 +39,18 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
 
+      - name: Set up minimum supported runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+
+      - name: Smoke test isolated zipapp on Python 3.9
+        run: |
+          python -I -S ./dist/ctrlmap-cli -h
+          python -I -S ./dist/ctrlmap-cli --version
+          python -I -S ./dist/ctrlmap-cli policies export -h
+          _CTRLMAP_CLI_COMPLETE=source_bash python -I -S ./dist/ctrlmap-cli
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
