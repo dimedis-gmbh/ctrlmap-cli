@@ -38,9 +38,9 @@ GET /audittrail?entityId=3&entityType=policy
         "entityId": 6,
         "attributeName": "section title",
         "createdate": "2025-04-14T10:22:32.854+00:00",
-        "actiondetails": "Marlene Groffmann updated policy section title on 04-14-2025 10:22 AM",
+        "actiondetails": "Max Mustermann updated policy section title on 04-14-2025 10:22 AM",
         "tenantid": "dime2",
-        "username": "Marlene Groffmann",
+        "username": "Max Mustermann",
         "pageSize": 0,
         "startPos": 0,
         "parentEntityId": 0
@@ -54,9 +54,9 @@ GET /audittrail?entityId=3&entityType=policy
         "oldValue": "POL-6",
         "newValue": "POL-3",
         "createdate": "2025-04-16T10:00:04.431+00:00",
-        "actiondetails": "Matthias Falter updated policy code from 'POL-6' to 'POL-3'",
+        "actiondetails": "Max Mustermann updated policy code from 'POL-6' to 'POL-3'",
         "tenantid": "dime2",
-        "username": "Matthias Falter",
+        "username": "Max Mustermann",
         "entitycode": "POL-6",
         "pageSize": 0,
         "startPos": 0,
@@ -83,16 +83,16 @@ Examples:
 - audit_action_type: "UPDATED"
   attribute_name: "section title"
   createdate: "2025-04-14T10:22:32.854+00:00"
-  actiondetails: "Marlene Groffmann updated policy section title on 04-14-2025 10:22 AM"
-  username: "Marlene Groffmann"
+  actiondetails: "Max Mustermann updated policy section title on 04-14-2025 10:22 AM"
+  username: "Max Mustermann"
 
 - audit_action_type: "UPDATED"
   attribute_name: "code"
   old_value: "POL-6"
   new_value: "POL-3"
   createdate: "2025-04-16T10:00:04.431+00:00"
-  actiondetails: "Matthias Falter updated policy code from 'POL-6' to 'POL-3'"
-  username: "Matthias Falter"
+  actiondetails: "Max Mustermann updated policy code from 'POL-6' to 'POL-3'"
+  username: "Max Mustermann"
 ```
 
 **Field mapping** (camelCase API -> snake_case YAML):

@@ -1,5 +1,20 @@
 # Repository Guidelines
 
+## Agent instructions
+
+Read and follow the applicable repository rules in [`.claude/rules/`](.claude/rules/)
+before making changes. These cover architecture, code review, definition of done,
+error handling, Markdown output, Python style, and testing.
+
+## Personally identifiable information (PII)
+
+Examples, documentation, and planning artifacts must not contain any PII data.
+This includes task descriptions, plans, sample API responses, and example exports.
+Use synthetic placeholders such as `Max Mustermann` and `max.mustermann@example.com`
+instead of real names, email addresses, or other personally identifying details.
+Anonymize source material before including it, including personal data embedded in
+free-text fields such as audit-trail descriptions.
+
 ## Project Structure & Module Organization
 This repository segment is organized by document type under `export/`:
 - `governance/`: governance-level statements and controls
