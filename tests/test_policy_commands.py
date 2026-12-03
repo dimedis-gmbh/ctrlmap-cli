@@ -289,11 +289,13 @@ def test_set_policy_operational_failure(capsys: pytest.CaptureFixture[str]) -> N
     assert "verification failed" in captured.err
 
 
-def test_delete_without_terminal_requires_yes() -> None:
-    with patch("ctrlmap_cli.cli._policy_operations") as factory:
-        result = runner.invoke(app, ["policies", "sections", "delete", "5", "--section-id", "267"], input="y\n")
-    assert result.exit_code == 2
-    assert "--yes" in result.output
+def test_delete_without_terminal_requires_yes(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch("sys.argv", ["ctrlmap-cli", "policies", "sections", "delete", "5", "--section-id", "267"]), \
+            patch("ctrlmap_cli.cli._stdin_is_terminal", return_value=False), \
+            patch("ctrlmap_cli.cli._policy_operations") as factory, pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+    assert "Confirm deletion interactively or pass --yes." in capsys.readouterr().err
     factory.assert_not_called()
 
 
