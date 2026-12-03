@@ -51,7 +51,8 @@ python -m ctrlmap_cli --help
   (`governance`, `policies`, `procedures`, `risks`, `vendors`). Each group has `export [CODE]`;
   omitting CODE exports all items. Export options follow the command. Legacy action flags are removed.
   Policies also support `get [--json] [--decode-html]`, `update --section-id ID [--from-file PATH]`,
-  and `versions create --major|--minor [--notes TEXT]`. Policy mutation checks and verification
+  `versions create --major|--minor [--notes TEXT]`, `sections create|rename|delete|swap`, and
+  `set [--name] [--code] [--review-date]`. Policy mutation checks and verification
   live in `policy_operations.py`; URL encoding and request payloads stay in `CtrlMapClient`.
 - **HTTP client** (`client.py`): Wraps `requests.Session` with bearer token auth + `x-authprovider`/`x-tenanturi` headers. Maps HTTP errors to user-friendly exception subclasses.
 - **Config** (`config.py`): Reads/writes `.ctrlmap-cli.ini` via `configparser`. Config stored as an `AppConfig` dataclass.

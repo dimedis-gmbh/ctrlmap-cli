@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -443,3 +444,53 @@ class TestDownloadFile:
         with patch("ctrlmap_cli.client.requests.get", return_value=mock_resp):
             with pytest.raises(ApiError, match="Failed to download file \\(403\\)"):
                 client.download_file("https://s3.example.com/file.pdf")
+
+
+class TestPolicyStructureMutations:
+    @staticmethod
+    def _client() -> CtrlMapClient:
+        return CtrlMapClient(AppConfig("https://api.example.com/", "example-token", "example"))
+
+    @pytest.mark.parametrize("call_method,expected", [
+        (lambda c: c.update_policy_section_title(19, 267, "Purpose"), (
+            "PUT", "https://api.example.com/policy/section/title",
+            {"json": {"policyId": 19, "id": 267, "title": "Purpose"}},
+        )),
+        (lambda c: c.create_policy_section(19), (
+            "POST", "https://api.example.com/policies/sections", {"json": {"policyId": 19}},
+        )),
+        (lambda c: c.delete_policy_section(19, 267), (
+            "DELETE", "https://api.example.com/policies/19/sections/267", {},
+        )),
+        (lambda c: c.swap_policy_sections(19, 267, 268), (
+            "PUT", "https://api.example.com/policy/section/swap",
+            {"json": {}, "params": {"policyId": "19", "sectionId1": "267", "sectionId2": "268"}},
+        )),
+        (lambda c: c.patch_policy(19, "review_date", "2099-01-26T12:00:00.000Z"), (
+            "PATCH", "https://api.example.com/policy/",
+            {"json": {"id": 19, "fieldName": "review_date", "fieldValue": "2099-01-26T12:00:00.000Z"}},
+        )),
+    ])
+    def test_payloads_and_empty_bodies(self, call_method: Any, expected: Any) -> None:
+        client = self._client()
+        response = MagicMock(status_code=200, content=b" ")
+        with patch.object(client._session, "request", return_value=response) as request:
+            assert call_method(client) is None
+        method, url, kwargs = expected
+        request.assert_called_once_with(method, url, **kwargs)
+        response.json.assert_not_called()
+
+    def test_json_body_is_returned(self) -> None:
+        client = self._client()
+        response = MagicMock(status_code=200, content=b'{"id": 300}')
+        response.json.return_value = {"id": 300}
+        with patch.object(client._session, "request", return_value=response):
+            assert client.create_policy_section(19) == {"id": 300}
+
+    def test_empty_body_still_invalid_for_reads(self) -> None:
+        client = self._client()
+        response = MagicMock(status_code=200, content=b"")
+        response.json.side_effect = ValueError("empty")
+        with patch.object(client._session, "request", return_value=response):
+            with pytest.raises(ApiError, match="Expected JSON"):
+                client.get_policy(19)

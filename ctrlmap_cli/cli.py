@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import getpass
 import json
+import re
 import sys
+import unicodedata
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import List, Optional, Type
 
@@ -21,7 +24,7 @@ from ctrlmap_cli.exporters.procedures import ProceduresExporter
 from ctrlmap_cli.exporters.risks import RisksExporter
 from ctrlmap_cli.exporters.vendors import VendorsExporter
 from ctrlmap_cli.models.config import AppConfig
-from ctrlmap_cli.policy_operations import PolicyOperations, decoded_policy
+from ctrlmap_cli.policy_operations import PolicyChanges, PolicyOperations, decoded_policy
 
 _SUBDIRS = ("govs", "pols", "pros", "risks", "vendors")
 _HELP_OPTIONS = {"help_option_names": ["-h", "--help"]}
@@ -156,12 +159,16 @@ def _policy_operations() -> PolicyOperations:
     return PolicyOperations(CtrlMapClient(read_config(Path.cwd())))
 
 
+def _stdin_is_terminal() -> bool:
+    return sys.stdin.isatty()
+
+
 def _read_html(from_file: Optional[Path]) -> str:
     try:
         if from_file is not None:
             html = from_file.read_bytes().decode("utf-8")
         else:
-            if sys.stdin.isatty():
+            if _stdin_is_terminal():
                 raise typer.BadParameter("Provide --from-file PATH or pipe UTF-8 HTML into stdin.")
             html = sys.stdin.buffer.read().decode("utf-8")
     except (OSError, UnicodeError) as exc:
@@ -169,6 +176,124 @@ def _read_html(from_file: Optional[Path]) -> str:
     if not html.strip():
         raise typer.BadParameter("HTML input must not be empty or whitespace-only.")
     return html
+
+
+_LINE_BREAKING = ("Cc", "Zl", "Zp")
+
+
+def _single_line(value: str, hint: str) -> str:
+    value = value.strip()
+    if not value or any(unicodedata.category(char) in _LINE_BREAKING for char in value):
+        raise typer.BadParameter("Provide nonblank single-line text without control characters.", param_hint=hint)
+    return value
+
+
+def _printable(value: str) -> str:
+    """Neutralize control characters in API-provided text before showing it in the terminal."""
+    return "".join("?" if unicodedata.category(char) in _LINE_BREAKING else char for char in value)
+
+
+def _progress(message: str) -> None:
+    typer.echo(message, err=True)
+
+
+def _new_policy_code(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    try:
+        code, number = BaseExporter._parse_item_code(value, "POL")
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--code") from exc
+    if number < 1:
+        raise typer.BadParameter("Policy numbers start at 1.", param_hint="--code")
+    return code
+
+
+def _review_date(value: Optional[str]) -> Optional[date]:
+    if value is None:
+        return None
+    try:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError
+        result = date.fromisoformat(value)
+    except ValueError as exc:
+        raise typer.BadParameter("Use a valid date in YYYY-MM-DD format.", param_hint="--review-date") from exc
+    if result < date.today():
+        raise typer.BadParameter("The review date must not be in the past.", param_hint="--review-date")
+    return result
+
+
+def _register_section_commands(group: typer.Typer) -> None:
+    sections = typer.Typer(
+        help="Create, rename, delete, and reorder sections of a current draft policy.",
+        context_settings=_HELP_OPTIONS,
+    )
+
+    @sections.callback(invoke_without_command=True)
+    def sections_help(ctx: typer.Context) -> None:
+        if ctx.invoked_subcommand is None:
+            typer.echo(ctx.get_help())
+
+    @sections.command("create", context_settings=_HELP_OPTIONS)
+    def create_section(
+        code: str = typer.Argument(..., help="Policy code or number."),
+        title: str = typer.Option(..., "--title", help="Title of the new section."),
+        from_file: Optional[Path] = typer.Option(None, "--from-file", help="Optional UTF-8 HTML content file."),
+    ) -> None:
+        """Append a section to a current draft, set its title and content, and verify it."""
+        full_code = _policy_code(code)
+        clean_title = _single_line(title, "--title")
+        html = _read_html(from_file) if from_file is not None else None
+        section_id = _policy_operations().create_section(full_code, clean_title, html, progress=_progress)
+        typer.echo(f"Created {full_code} section {section_id} at the end; verified.")
+
+    @sections.command("rename", context_settings=_HELP_OPTIONS)
+    def rename_section(
+        code: str = typer.Argument(..., help="Policy code or number."),
+        section_id: int = typer.Option(..., "--section-id", min=1, help="Existing section ID in the current draft."),
+        title: str = typer.Option(..., "--title", help="New section title."),
+    ) -> None:
+        """Rename one section of a current draft and verify it."""
+        full_code = _policy_code(code)
+        clean_title = _single_line(title, "--title")
+        _policy_operations().rename_section(full_code, section_id, clean_title)
+        typer.echo(f"Renamed {full_code} section {section_id}; verified.")
+
+    @sections.command("delete", context_settings=_HELP_OPTIONS)
+    def delete_section(
+        code: str = typer.Argument(..., help="Policy code or number."),
+        section_id: int = typer.Option(..., "--section-id", min=1, help="Existing section ID in the current draft."),
+        yes: bool = typer.Option(False, "--yes", "-y", help="Delete without prompting."),
+    ) -> None:
+        """Delete one section of a current draft. Deletion may be irreversible."""
+        full_code = _policy_code(code)
+        if not yes and not _stdin_is_terminal():
+            raise typer.BadParameter("Confirm deletion interactively or pass --yes.")
+        operations = _policy_operations()
+        section = operations.editable_section(full_code, section_id)
+        if not yes:
+            title = _printable(str(section.get("title") or "(untitled)"))
+            prompt = f"Delete {full_code} section {section_id} '{title}'? This may be irreversible."
+            if not typer.confirm(prompt, default=False):
+                typer.echo("Deletion cancelled; nothing was deleted.", err=True)
+                raise typer.Exit(1)
+        operations.delete_section(full_code, section_id)
+        typer.echo(f"Deleted {full_code} section {section_id}; verified.")
+
+    @sections.command("swap", context_settings=_HELP_OPTIONS)
+    def swap_sections(
+        code: str = typer.Argument(..., help="Policy code or number."),
+        first_id: int = typer.Option(..., "--first-id", min=1, help="First section ID."),
+        second_id: int = typer.Option(..., "--second-id", min=1, help="Second section ID."),
+    ) -> None:
+        """Swap the positions of two sections in a current draft and verify it."""
+        full_code = _policy_code(code)
+        if first_id == second_id:
+            raise typer.BadParameter("Choose two different section IDs.")
+        _policy_operations().swap_sections(full_code, first_id, second_id)
+        typer.echo(f"Swapped {full_code} sections {first_id} and {second_id}; verified.")
+
+    group.add_typer(sections, name="sections")
 
 
 def _register_policy_commands(group: typer.Typer) -> None:
@@ -222,6 +347,31 @@ def _register_policy_commands(group: typer.Typer) -> None:
         typer.echo(f"Current section IDs: {result.section_ids or '(none)'}. Use these IDs for subsequent updates.")
 
     group.add_typer(versions, name="versions")
+    _register_section_commands(group)
+
+    @group.command("set", context_settings=_HELP_OPTIONS)
+    def set_policy(
+        code: str = typer.Argument(..., help="Policy code or number."),
+        name: Optional[str] = typer.Option(None, "--name", help="New policy name."),
+        new_code: Optional[str] = typer.Option(None, "--code", help="New unused policy code, e.g. POL-12."),
+        review_date: Optional[str] = typer.Option(
+            None, "--review-date", help="Next review date (YYYY-MM-DD), today or later.",
+        ),
+    ) -> None:
+        """Update properties of a current draft policy and verify them."""
+        full_code = _policy_code(code)
+        if name is None and new_code is None and review_date is None:
+            raise typer.BadParameter("Provide at least one of --name, --code, or --review-date.")
+        changes = PolicyChanges(
+            name=_single_line(name, "--name") if name is not None else None,
+            code=_new_policy_code(new_code),
+            review_date=_review_date(review_date),
+        )
+        final_code = _policy_operations().set_metadata(full_code, changes, progress=_progress)
+        labels = [label for label, value in (
+            ("name", changes.name), ("review date", changes.review_date), ("code", changes.code),
+        ) if value is not None]
+        typer.echo(f"Updated {final_code} {', '.join(labels)}; verified.")
 
 
 for _domain in _domains():

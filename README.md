@@ -126,6 +126,38 @@ Exactly one of `--major` or `--minor` is required; notes are optional. Version c
 the verified revision, policy ID, and fresh section IDs. It does not modify section text.
 Use these fresh IDs for subsequent updates.
 
+### Policy sections
+
+Section commands work only on a current, unpublished, non-approved draft. Use section IDs
+from `policies get`:
+
+```bash
+ctrlmap-cli policies sections create POL-5 --title "Scope" --from-file scope.html
+ctrlmap-cli policies sections rename POL-5 --section-id 267 --title "Purpose"
+ctrlmap-cli policies sections swap POL-5 --first-id 267 --second-id 268
+ctrlmap-cli policies sections delete POL-5 --section-id 267
+```
+
+New sections are always appended at the end; `--from-file` is optional. Use `swap` to move
+them. Deletion may be irreversible: it asks for confirmation and shows the section title.
+Pass `--yes` to skip the prompt; scripts without a terminal must pass `--yes`.
+
+### Policy properties
+
+Update the name, code, or next review date of a current draft. Combine options as needed:
+
+```bash
+ctrlmap-cli policies set POL-5 --name "Access control policy"
+ctrlmap-cli policies set POL-5 --code POL-12 --review-date 2027-01-26
+```
+
+The new code must not be in use. The review date uses `YYYY-MM-DD` and must not be in the past.
+Changes are submitted one at a time (name, review date, code). If one fails, the error lists
+the changes already submitted. `sections create` and `set` report each completed step on stderr,
+so an interrupted command still shows the new section ID or the changes already sent.
+
+### Verification
+
 Mutations are verified by fetching the policy again. If verification fails, the command exits
 with an error even though the write may already have succeeded. Fetch the current policy before
 deciding whether to retry; the CLI never automatically retries or rolls back mutations.

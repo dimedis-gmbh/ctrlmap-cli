@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any, Dict
-from unittest.mock import MagicMock, patch
+from datetime import date
+from typing import Any, Dict, List
+from unittest.mock import MagicMock, call, patch
 from urllib.parse import quote
 
 import pytest
@@ -12,7 +13,8 @@ from ctrlmap_cli.client import CtrlMapClient
 from ctrlmap_cli.exceptions import ApiError, AuthenticationError, RequestRejectedError
 from ctrlmap_cli.models.config import AppConfig
 from ctrlmap_cli.policy_operations import (
-    PolicyOperations, check_acknowledgement, decoded_policy, flag, integer, require_draft,
+    PolicyChanges, PolicyOperations, check_acknowledgement, decoded_policy, flag, integer, reject_failure,
+    require_draft,
 )
 
 
@@ -245,3 +247,329 @@ def test_definite_http_rejection_is_not_ambiguous(operation: str, status_code: i
         assert "Resource not found: policy/" in message
     else:
         assert f"({status_code})" in message
+
+
+class FakeClient:
+    """Stateful in-memory stand-in for the policy endpoints."""
+
+    def __init__(self, detail: Dict[str, Any]) -> None:
+        self.detail = detail
+
+    def list_policies(self) -> Any:
+        return [{"id": self.detail["id"], "policyCode": self.detail["policyCode"]}]
+
+    def get_policy(self, policy_id: int) -> Any:
+        return deepcopy(self.detail)
+
+    def _section(self, section_id: int) -> Dict[str, Any]:
+        return next(section for section in self.detail["sections"] if section["id"] == section_id)
+
+    def update_policy_section_title(self, policy_id: int, section_id: int, title: str) -> Any:
+        self._section(section_id)["title"] = title
+        return {"id": section_id}
+
+    def update_policy_section_text(self, policy_id: int, section_id: int, html: str) -> Any:
+        self._section(section_id)["description"] = quote(quote(html, safe=""), safe="")
+        return {"id": section_id}
+
+    def create_policy_section(self, policy_id: int) -> Any:
+        sections = self.detail["sections"]
+        section = {"id": max(item["id"] for item in sections) + 1, "title": None, "description": None,
+                   "sectionOrder": max(item["sectionOrder"] for item in sections) + 1}
+        sections.append(section)
+        return dict(section)
+
+    def delete_policy_section(self, policy_id: int, section_id: int) -> Any:
+        self.detail["sections"].remove(self._section(section_id))
+        return {"id": section_id, "code": 1, "status": False}
+
+    def swap_policy_sections(self, policy_id: int, first_id: int, second_id: int) -> Any:
+        first, second = self._section(first_id), self._section(second_id)
+        first["sectionOrder"], second["sectionOrder"] = second["sectionOrder"], first["sectionOrder"]
+        return None
+
+    def patch_policy(self, policy_id: int, field_name: str, field_value: Any) -> Any:
+        key = {"name": "name", "code": "policyCode", "review_date": "reviewDate"}[field_name]
+        self.detail[key] = field_value
+        return {"status": True}
+
+
+def structured_policy(**changes: Any) -> Dict[str, Any]:
+    return policy(name="Example policy", reviewDate="2027-01-01T12:00:00.000Z", sections=[
+        {"id": 267, "title": "Purpose", "description": "%253Cp%253Eold%253C%252Fp%253E", "sectionOrder": 1},
+        {"id": 268, "title": "Scope", "description": None, "sectionOrder": 2},
+    ], **changes)
+
+
+def fake_client(**changes: Any) -> MagicMock:
+    fake = FakeClient(structured_policy(**changes))
+    client = MagicMock(wraps=fake)
+    client.fake = fake
+    return client
+
+
+MUTATIONS = {
+    "rename": (lambda ops: ops.rename_section("POL-5", 267, "Intent"), "update_policy_section_title"),
+    "create": (lambda ops: ops.create_section("POL-5", "Annex"), "create_policy_section"),
+    "delete": (lambda ops: ops.delete_section("POL-5", 267), "delete_policy_section"),
+    "swap": (lambda ops: ops.swap_sections("POL-5", 267, 268), "swap_policy_sections"),
+    "set": (lambda ops: ops.set_metadata("POL-5", PolicyChanges(name="Renamed")), "patch_policy"),
+}
+
+
+@pytest.mark.parametrize("operation", MUTATIONS)
+@pytest.mark.parametrize("changes", [{"isPublished": True}, {"status": {"id": 4}}, {"isCurrent": False}])
+def test_section_and_metadata_mutations_require_draft(operation: str, changes: Dict[str, Any]) -> None:
+    run, method = MUTATIONS[operation]
+    client = fake_client(**changes)
+    with pytest.raises(ApiError):
+        run(PolicyOperations(client))
+    getattr(client, method).assert_not_called()
+
+
+@pytest.mark.parametrize("operation", MUTATIONS)
+@pytest.mark.parametrize("error,message", [
+    (ApiError("timeout"), "outcome unconfirmed"),
+    (AuthenticationError("Authentication failed"), "Authentication failed"),
+    (RequestRejectedError("ControlMap API request failed (400)"), r"\(400\)"),
+])
+def test_mutation_request_errors(operation: str, error: ApiError, message: str) -> None:
+    run, method = MUTATIONS[operation]
+    client = fake_client()
+    getattr(client, method).side_effect = error
+    with pytest.raises(type(error), match=message):
+        run(PolicyOperations(client))
+
+
+@pytest.mark.parametrize("operation", MUTATIONS)
+@pytest.mark.parametrize("response", [False, {"status": False}, {"code": 0}])
+def test_mutation_application_failures(operation: str, response: Any) -> None:
+    run, method = MUTATIONS[operation]
+    client = fake_client()
+    getattr(client, method).side_effect = None
+    getattr(client, method).return_value = response
+    with pytest.raises(ApiError, match="rejected by ControlMap"):
+        run(PolicyOperations(client))
+
+
+@pytest.mark.parametrize("operation", MUTATIONS)
+def test_mutation_unverified_without_effect(operation: str) -> None:
+    run, method = MUTATIONS[operation]
+    client = fake_client()
+    getattr(client, method).side_effect = None
+    getattr(client, method).return_value = None
+    with pytest.raises(ApiError, match="submitted; verification failed"):
+        run(PolicyOperations(client))
+    getattr(client, method).assert_called_once()
+
+
+@pytest.mark.parametrize("operation", MUTATIONS)
+@pytest.mark.parametrize("status_code", [400, 409])
+def test_section_http_rejection_through_client(operation: str, status_code: int) -> None:
+    run, _ = MUTATIONS[operation]
+    client = CtrlMapClient(AppConfig("https://api.example.com/", "example-token", "example"))
+    response = MagicMock(status_code=status_code)
+    response.raise_for_status.side_effect = requests.HTTPError(str(status_code))
+    with patch.object(client._session, "request", return_value=response), patch.object(
+        client, "list_policies", return_value=[{"id": 19, "policyCode": "POL-5"}],
+    ), patch.object(client, "get_policy", return_value=structured_policy()):
+        with pytest.raises(RequestRejectedError, match=f"\\({status_code}\\)"):
+            run(PolicyOperations(client))
+
+
+@pytest.mark.parametrize("response", [None, {}, True, {"id": 267}, {"status": True}])
+def test_reject_failure_accepts_non_failures(response: Any) -> None:
+    reject_failure(response, "Swap")
+
+
+def test_rename_section() -> None:
+    client = fake_client()
+    PolicyOperations(client).rename_section("POL-5", 267, "Intent")
+    client.update_policy_section_title.assert_called_once_with(19, 267, "Intent")
+    assert client.fake.detail["sections"][0]["title"] == "Intent"
+
+
+def test_rename_detects_text_change() -> None:
+    client = fake_client()
+
+    def clear_text(policy_id: int, section_id: int, title: str) -> Any:
+        client.fake.detail["sections"][0].update(title=title, description=None)
+        return {"id": section_id}
+
+    client.update_policy_section_title.side_effect = clear_text
+    with pytest.raises(ApiError, match="Section rename submitted; verification failed"):
+        PolicyOperations(client).rename_section("POL-5", 267, "Intent")
+
+
+def test_rename_rejects_foreign_section() -> None:
+    client = fake_client()
+    with pytest.raises(ApiError, match="does not uniquely belong"):
+        PolicyOperations(client).rename_section("POL-5", 999, "Intent")
+    client.update_policy_section_title.assert_not_called()
+
+
+@pytest.mark.parametrize("html", [None, "<p>Annex text</p>\r\n"])
+def test_create_section(html: Any) -> None:
+    client = fake_client()
+    assert PolicyOperations(client).create_section("POL-5", "Annex", html) == 269
+    created = client.fake.detail["sections"][-1]
+    assert created["title"] == "Annex"
+    assert created["sectionOrder"] == 3
+    if html is None:
+        client.update_policy_section_text.assert_not_called()
+        assert created["description"] is None
+    else:
+        client.update_policy_section_text.assert_called_once_with(19, 269, html)
+    client.create_policy_section.assert_called_once_with(19)
+
+
+def test_create_section_response_id_mismatch() -> None:
+    client = fake_client()
+
+    def create(policy_id: int) -> Any:
+        FakeClient.create_policy_section(client.fake, policy_id)
+        return {"id": 500}
+
+    client.create_policy_section.side_effect = create
+    with pytest.raises(ApiError, match="Section creation submitted; verification failed"):
+        PolicyOperations(client).create_section("POL-5", "Annex")
+    client.update_policy_section_title.assert_not_called()
+
+
+def test_create_section_reports_follow_up_failure() -> None:
+    client = fake_client()
+    client.update_policy_section_title.side_effect = RequestRejectedError("ControlMap API request failed (400)")
+    with pytest.raises(ApiError, match="Section 269 was created.*delete section 269"):
+        PolicyOperations(client).create_section("POL-5", "Annex")
+
+
+def test_delete_section_accepts_live_response_shape() -> None:
+    client = fake_client()
+    PolicyOperations(client).delete_section("POL-5", 267)
+    client.delete_policy_section.assert_called_once_with(19, 267)
+    assert [section["id"] for section in client.fake.detail["sections"]] == [268]
+
+
+def test_swap_sections() -> None:
+    client = fake_client()
+    PolicyOperations(client).swap_sections("POL-5", 268, 267)
+    client.swap_policy_sections.assert_called_once_with(19, 268, 267)
+    assert [section["sectionOrder"] for section in client.fake.detail["sections"]] == [2, 1]
+
+
+@pytest.mark.parametrize("orders", [(None, 2), ("x", 2), (1, 1)])
+def test_swap_requires_distinct_orders(orders: Any) -> None:
+    client = fake_client()
+    for section, order in zip(client.fake.detail["sections"], orders):
+        section["sectionOrder"] = order
+    with pytest.raises(ApiError):
+        PolicyOperations(client).swap_sections("POL-5", 267, 268)
+    client.swap_policy_sections.assert_not_called()
+
+
+@pytest.mark.parametrize("first,second", [(267, 267), (267, 999)])
+def test_swap_invalid_sections(first: int, second: int) -> None:
+    client = fake_client()
+    with pytest.raises(ApiError):
+        PolicyOperations(client).swap_sections("POL-5", first, second)
+    client.swap_policy_sections.assert_not_called()
+
+
+def test_set_metadata_order_and_verification() -> None:
+    client = fake_client()
+    changes = PolicyChanges(name="Renamed", code="POL-6", review_date=date(2099, 1, 26))
+    assert PolicyOperations(client).set_metadata("POL-5", changes) == "POL-6"
+    assert client.patch_policy.call_args_list == [
+        call(19, "name", "Renamed"),
+        call(19, "review_date", "2099-01-26T12:00:00.000Z"),
+        call(19, "code", "POL-6"),
+    ]
+
+
+def test_set_metadata_rejects_used_code() -> None:
+    client = fake_client()
+    client.list_policies.side_effect = None
+    client.list_policies.return_value = [{"id": 19, "policyCode": "POL-5"}, {"id": 30, "policyCode": "POL-6"}]
+    with pytest.raises(ApiError, match="already in use"):
+        PolicyOperations(client).set_metadata("POL-5", PolicyChanges(code="POL-6"))
+    client.patch_policy.assert_not_called()
+
+
+@pytest.mark.parametrize("changes", [PolicyChanges(), PolicyChanges(code="POL-5")])
+def test_set_metadata_requires_change(changes: PolicyChanges) -> None:
+    client = fake_client()
+    with pytest.raises(ApiError):
+        PolicyOperations(client).set_metadata("POL-5", changes)
+    client.patch_policy.assert_not_called()
+
+
+def test_set_metadata_reports_submitted_fields() -> None:
+    client = fake_client()
+    client.patch_policy.side_effect = [{"status": True}, RequestRejectedError("Request failed (400).")]
+    with pytest.raises(RequestRejectedError, match="Already submitted: name"):
+        PolicyOperations(client).set_metadata(
+            "POL-5", PolicyChanges(name="Renamed", review_date=date(2099, 1, 26)),
+        )
+
+
+def test_set_metadata_review_date_mismatch() -> None:
+    client = fake_client()
+
+    def shifted(policy_id: int, field_name: str, field_value: Any) -> Any:
+        client.fake.detail["reviewDate"] = "2099-01-25T23:00:00.000Z"
+        return {"status": True}
+
+    client.patch_policy.side_effect = shifted
+    with pytest.raises(ApiError, match="Policy update submitted; verification failed"):
+        PolicyOperations(client).set_metadata("POL-5", PolicyChanges(review_date=date(2099, 1, 26)))
+
+
+def test_set_metadata_rejects_invalid_policy_list() -> None:
+    client = fake_client()
+    client.list_policies.side_effect = [client.fake.list_policies(), [None]]
+    with pytest.raises(ApiError, match="Unexpected policy list"):
+        PolicyOperations(client).set_metadata("POL-5", PolicyChanges(code="POL-6"))
+    client.patch_policy.assert_not_called()
+
+
+def test_verification_detects_different_current_policy() -> None:
+    client = fake_client()
+    client.get_policy.side_effect = [structured_policy(), structured_policy(id=25)]
+    client.list_policies.side_effect = [[{"id": 19, "policyCode": "POL-5"}], [{"id": 25, "policyCode": "POL-5"}]]
+    with pytest.raises(ApiError, match="Section deletion submitted; verification failed"):
+        PolicyOperations(client).delete_section("POL-5", 267)
+
+
+def test_create_section_progress_survives_interrupt() -> None:
+    client = fake_client()
+    client.update_policy_section_title.side_effect = KeyboardInterrupt
+    messages: List[str] = []
+    with pytest.raises(KeyboardInterrupt):
+        PolicyOperations(client).create_section("POL-5", "Annex", "<p>Text</p>", progress=messages.append)
+    assert messages == [
+        "Section creation submitted; identifying the new section.",
+        "Created section 269; setting its title and content.",
+    ]
+
+
+def test_set_metadata_progress_survives_interrupt() -> None:
+    client = fake_client()
+    client.patch_policy.side_effect = [{"status": True}, KeyboardInterrupt]
+    messages: List[str] = []
+    with pytest.raises(KeyboardInterrupt):
+        PolicyOperations(client).set_metadata(
+            "POL-5", PolicyChanges(name="Renamed", code="POL-6"), progress=messages.append,
+        )
+    assert messages == ["Submitted name change."]
+
+
+@pytest.mark.parametrize("response,message", [
+    ({"id": 267, "code": 1, "status": False}, "rejected by ControlMap"),
+    (None, "Section deletion submitted; verification failed"),
+])
+def test_delete_section_still_present(response: Any, message: str) -> None:
+    client = fake_client()
+    client.delete_policy_section.side_effect = None
+    client.delete_policy_section.return_value = response
+    with pytest.raises(ApiError, match=message):
+        PolicyOperations(client).delete_section("POL-5", 267)

@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any, Dict
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
+import click
 import pytest
 from typer.testing import CliRunner
 
 from ctrlmap_cli.cli import app, main
 from ctrlmap_cli.exceptions import ApiError, CtrlMapError
-from ctrlmap_cli.policy_operations import VersionResult
+from ctrlmap_cli.policy_operations import PolicyChanges, VersionResult
 
 runner = CliRunner()
 
@@ -159,3 +161,170 @@ def test_client_mutation_payloads() -> None:
             "entityid": 19, "majorVersion": 2, "minorVersion": 0, "notes": "",
         })
     assert client._session.headers["x-authprovider"] == "cmapjwt"
+
+
+@pytest.mark.parametrize("args", [
+    ["sections"], ["sections", "-h"], ["sections", "create", "-h"], ["sections", "rename", "-h"],
+    ["sections", "delete", "-h"], ["sections", "swap", "-h"], ["set", "-h"],
+])
+def test_structure_help_without_config(args: list) -> None:
+    with patch("ctrlmap_cli.cli.read_config") as config:
+        result = runner.invoke(app, ["policies", *args])
+    assert result.exit_code == 0, result.exception
+    assert "Usage:" in result.output
+    config.assert_not_called()
+
+
+@pytest.mark.parametrize("use_file", [False, True])
+def test_sections_create(use_file: bool, tmp_path: Path) -> None:
+    html = "<p>Annex</p>\r\n"
+    args = ["policies", "sections", "create", "5", "--title", "  Annex  "]
+    if use_file:
+        path = tmp_path / "annex.html"
+        path.write_bytes(html.encode("utf-8"))
+        args.extend(["--from-file", str(path)])
+    with patch("ctrlmap_cli.cli._policy_operations") as factory:
+        factory.return_value.create_section.return_value = 269
+        result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.exception
+    factory.return_value.create_section.assert_called_once_with(
+        "POL-5", "Annex", html if use_file else None, progress=ANY,
+    )
+    assert "Created POL-5 section 269 at the end; verified." in result.output
+
+
+def test_sections_rename() -> None:
+    with patch("ctrlmap_cli.cli._policy_operations") as factory:
+        result = runner.invoke(app, ["policies", "sections", "rename", "5", "--section-id", "267", "--title", "Intent"])
+    assert result.exit_code == 0, result.exception
+    factory.return_value.rename_section.assert_called_once_with("POL-5", 267, "Intent")
+    assert "verified" in result.output
+
+
+def test_sections_swap() -> None:
+    with patch("ctrlmap_cli.cli._policy_operations") as factory:
+        result = runner.invoke(app, ["policies", "sections", "swap", "5", "--first-id", "267", "--second-id", "268"])
+    assert result.exit_code == 0, result.exception
+    factory.return_value.swap_sections.assert_called_once_with("POL-5", 267, 268)
+
+
+@pytest.mark.parametrize("args", [
+    ["sections", "create", "5"], ["sections", "create", "5", "--title", " "],
+    ["sections", "create", "5", "--title", "A\nB"], ["sections", "create", "5", "--title", "A\u2028B"],
+    ["set", "5", "--name", "A\u2029B"], ["sections", "rename", "5", "--title", "Intent"],
+    ["sections", "rename", "5", "--section-id", "267", "--title", "\t"],
+    ["sections", "delete", "5"], ["sections", "delete", "5", "--section-id", "0", "--yes"],
+    ["sections", "swap", "5", "--first-id", "267"],
+    ["sections", "swap", "5", "--first-id", "267", "--second-id", "267"],
+    ["set", "5"], ["set", "5", "--name", " "], ["set", "5", "--code", "abc"], ["set", "5", "--code", "0"],
+    ["set", "5", "--code", "POL-1-2"], ["set", "5", "--review-date", "2099-13-01"],
+    ["set", "5", "--review-date", "20990126"], ["set", "5", "--review-date", "2000-01-01"],
+    ["set", "bad", "--name", "Renamed"],
+])
+def test_invalid_structure_args(args: list) -> None:
+    with patch("ctrlmap_cli.cli._policy_operations") as factory:
+        result = runner.invoke(app, ["policies", *args])
+    assert result.exit_code == 2, result.output
+    factory.assert_not_called()
+
+
+def test_delete_with_yes() -> None:
+    with patch("ctrlmap_cli.cli._policy_operations") as factory:
+        result = runner.invoke(app, ["policies", "sections", "delete", "5", "--section-id", "267", "--yes"])
+    assert result.exit_code == 0, result.exception
+    factory.return_value.editable_section.assert_called_once_with("POL-5", 267)
+    factory.return_value.delete_section.assert_called_once_with("POL-5", 267)
+    assert "Deleted POL-5 section 267; verified." in result.output
+
+
+@pytest.mark.parametrize("answer,exit_code", [("y\n", 0), ("n\n", 1), ("\n", 1)])
+def test_delete_prompt(answer: str, exit_code: int) -> None:
+    with patch("ctrlmap_cli.cli._policy_operations") as factory, patch(
+        "ctrlmap_cli.cli._stdin_is_terminal", return_value=True,
+    ):
+        factory.return_value.editable_section.return_value = {"id": 267, "title": "Purpose"}
+        result = runner.invoke(app, ["policies", "sections", "delete", "5", "--section-id", "267"], input=answer)
+    assert result.exit_code == exit_code, result.output
+    assert "Delete POL-5 section 267 'Purpose'? This may be irreversible." in result.output
+    assert factory.return_value.delete_section.called is (exit_code == 0)
+    if exit_code:
+        assert "nothing was deleted" in result.output
+
+
+def test_delete_prompt_interrupt_exits_130() -> None:
+    from ctrlmap_cli.__main__ import main as entrypoint
+    with patch("sys.argv", ["ctrlmap-cli", "policies", "sections", "delete", "5", "--section-id", "267"]), \
+            patch("ctrlmap_cli.cli._policy_operations") as factory, \
+            patch("ctrlmap_cli.cli._stdin_is_terminal", return_value=True), \
+            patch("ctrlmap_cli.cli.typer.confirm", side_effect=click.Abort):
+        with pytest.raises(SystemExit) as error:
+            entrypoint()
+    assert error.value.code == 130
+    factory.return_value.delete_section.assert_not_called()
+
+
+def test_set_policy() -> None:
+    with patch("ctrlmap_cli.cli._policy_operations") as factory:
+        factory.return_value.set_metadata.return_value = "POL-6"
+        result = runner.invoke(app, [
+            "policies", "set", "5", "--name", " Renamed ", "--code", "pol-06", "--review-date", "2099-01-26",
+        ])
+    assert result.exit_code == 0, result.exception
+    factory.return_value.set_metadata.assert_called_once_with(
+        "POL-5", PolicyChanges(name="Renamed", code="POL-6", review_date=date(2099, 1, 26)), progress=ANY,
+    )
+    assert "Updated POL-6 name, review date, code; verified." in result.output
+
+
+def test_set_policy_operational_failure(capsys: pytest.CaptureFixture[str]) -> None:
+    from ctrlmap_cli.__main__ import main as entrypoint
+    with patch("sys.argv", ["ctrlmap-cli", "policies", "set", "5", "--name", "Renamed"]), \
+            patch("ctrlmap_cli.cli._policy_operations") as factory:
+        factory.return_value.set_metadata.side_effect = ApiError("Policy update submitted; verification failed")
+        with pytest.raises(SystemExit) as error:
+            entrypoint()
+    assert error.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "verification failed" in captured.err
+
+
+def test_delete_without_terminal_requires_yes() -> None:
+    with patch("ctrlmap_cli.cli._policy_operations") as factory:
+        result = runner.invoke(app, ["policies", "sections", "delete", "5", "--section-id", "267"], input="y\n")
+    assert result.exit_code == 2
+    assert "--yes" in result.output
+    factory.assert_not_called()
+
+
+def test_delete_prompt_neutralizes_control_characters() -> None:
+    with patch("ctrlmap_cli.cli._policy_operations") as factory, patch(
+        "ctrlmap_cli.cli._stdin_is_terminal", return_value=True,
+    ):
+        factory.return_value.editable_section.return_value = {"id": 267, "title": "Pur\x1b[2Jpose\nX"}
+        result = runner.invoke(app, ["policies", "sections", "delete", "5", "--section-id", "267"], input="n\n")
+    assert result.exit_code == 1
+    assert "'Pur?[2Jpose?X'" in result.output
+    assert "\x1b" not in result.output
+
+
+@pytest.mark.parametrize("command,method,message", [
+    (["sections", "create", "5", "--title", "Annex"], "create_section", "Created section 269"),
+    (["set", "5", "--name", "Renamed", "--code", "6"], "set_metadata", "Submitted name change."),
+])
+def test_interrupted_multi_step_reports_progress(
+    command: list, method: str, message: str, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from ctrlmap_cli.__main__ import main as entrypoint
+
+    def interrupted(*args: Any, progress: Any) -> None:
+        progress(message)
+        raise KeyboardInterrupt
+
+    with patch("sys.argv", ["ctrlmap-cli", "policies", *command]), \
+            patch("ctrlmap_cli.cli._policy_operations") as factory:
+        getattr(factory.return_value, method).side_effect = interrupted
+        with pytest.raises(SystemExit) as error:
+            entrypoint()
+    assert error.value.code == 130
+    assert message in capsys.readouterr().err

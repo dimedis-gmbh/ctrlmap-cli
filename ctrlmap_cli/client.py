@@ -60,6 +60,27 @@ class CtrlMapClient:
             "minorVersion": minor_version, "notes": notes,
         })
 
+    def update_policy_section_title(self, policy_id: int, section_id: int, title: str) -> Any:
+        return self._request("PUT", "/policy/section/title", allow_empty=True, json={
+            "policyId": policy_id, "id": section_id, "title": title,
+        })
+
+    def create_policy_section(self, policy_id: int) -> Any:
+        return self._request("POST", "/policies/sections", allow_empty=True, json={"policyId": policy_id})
+
+    def delete_policy_section(self, policy_id: int, section_id: int) -> Any:
+        return self._request("DELETE", f"/policies/{policy_id}/sections/{section_id}", allow_empty=True)
+
+    def swap_policy_sections(self, policy_id: int, first_id: int, second_id: int) -> Any:
+        return self._request("PUT", "/policy/section/swap", allow_empty=True, json={}, params={
+            "policyId": str(policy_id), "sectionId1": str(first_id), "sectionId2": str(second_id),
+        })
+
+    def patch_policy(self, policy_id: int, field_name: str, field_value: Any) -> Any:
+        return self._request("PATCH", "/policy/", allow_empty=True, json={
+            "id": policy_id, "fieldName": field_name, "fieldValue": field_value,
+        })
+
     _PROCEDURES_LIST_BODY: Dict[str, Any] = {
         "startpos": 0,
         "pagesize": 500,
@@ -175,7 +196,7 @@ class CtrlMapClient:
 
         return response.content
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    def _request(self, method: str, path: str, allow_empty: bool = False, **kwargs: Any) -> Any:
         normalized_path = path.lstrip("/")
         url = self._base_url + normalized_path
         try:
@@ -215,6 +236,8 @@ class CtrlMapClient:
                 "Please verify the request and try again."
             ) from exc
 
+        if allow_empty and not response.content.strip():
+            return None
         try:
             return response.json()
         except ValueError as exc:
