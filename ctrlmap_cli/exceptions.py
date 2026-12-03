@@ -18,5 +18,10 @@ class AuthenticationError(ApiError):
     pass
 
 
+class RequestRejectedError(ApiError):
+    """The server returned an HTTP response that definitively rejected the request."""
+    pass
+
+
 class ItemNotFoundError(ApiError):
     pass

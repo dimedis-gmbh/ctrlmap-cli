@@ -50,6 +50,9 @@ python -m ctrlmap_cli --help
 - **CLI layer** (`cli.py`): Typer provides `init API_URL`, `export-all`, and domain groups
   (`governance`, `policies`, `procedures`, `risks`, `vendors`). Each group has `export [CODE]`;
   omitting CODE exports all items. Export options follow the command. Legacy action flags are removed.
+  Policies also support `get [--json] [--decode-html]`, `update --section-id ID [--from-file PATH]`,
+  and `versions create --major|--minor [--notes TEXT]`. Policy mutation checks and verification
+  live in `policy_operations.py`; URL encoding and request payloads stay in `CtrlMapClient`.
 - **HTTP client** (`client.py`): Wraps `requests.Session` with bearer token auth + `x-authprovider`/`x-tenanturi` headers. Maps HTTP errors to user-friendly exception subclasses.
 - **Config** (`config.py`): Reads/writes `.ctrlmap-cli.ini` via `configparser`. Config stored as an `AppConfig` dataclass.
 - **Exporters** (`exporters/`): One class per ControlMap domain (policies, governance, procedures, risks), all inheriting `BaseExporter`. Each fetches from the API, parses into dataclasses, and writes via formatters.

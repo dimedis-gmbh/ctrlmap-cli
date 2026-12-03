@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from ctrlmap_cli.exceptions import ItemNotFoundError
 from ctrlmap_cli.exporters.base import BaseExporter
@@ -13,6 +13,7 @@ from ctrlmap_cli.html_converter import (
     normalize_headings,
 )
 from ctrlmap_cli.models.policies import PolicyDocument, PolicySection
+from ctrlmap_cli.lookup import find_by_code as _find_by_code
 
 
 class PoliciesExporter(BaseExporter):
@@ -295,16 +296,6 @@ class PoliciesExporter(BaseExporter):
         if self._should_write(index_path):
             with open(index_path, "w", encoding="utf-8") as f:
                 f.write(md_content)
-
-
-def _find_by_code(
-    items: List[Dict[str, Any]], code: str, code_key: str,
-) -> Optional[Dict[str, Any]]:
-    """Find an item in the API list by its code field."""
-    for item in items:
-        if item.get(code_key) == code:
-            return item
-    return None
 
 
 def _extract_date(data: Dict[str, Any], *keys: str) -> str:

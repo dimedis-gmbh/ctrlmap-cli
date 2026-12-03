@@ -91,3 +91,41 @@ Replace `--init URL` with `init URL`, `--copy-all` with `export-all`, and
 `--copy-pols` / `--copy-pol CODE` with `policies export` / `policies export CODE`.
 Use the corresponding domain commands above for other exports. Update external scripts accordingly.
 Configuration files and export directories are unchanged.
+
+## Policy inspection and updates
+
+Fetch policy JSON without creating export files. JSON is the default; `--json` is optional.
+Use `--decode-html` to decode section descriptions while preserving the rest of the response:
+
+```bash
+ctrlmap-cli policies get POL-5 --json
+ctrlmap-cli policies get POL-5 --decode-html
+```
+
+Update an existing section using plain UTF-8 HTML. Use section IDs from the current policy
+response, not the policy code's numeric suffix:
+
+```bash
+ctrlmap-cli policies update POL-5 --section-id 267 --from-file update.html
+ctrlmap-cli policies update POL-5 --section-id 267 < update.html
+```
+
+The client handles ControlMap's double URL encoding. Input is preserved exactly, including
+line endings; empty input is rejected. Updates require a current, unpublished, non-approved
+policy with a recognized status. Missing or conflicting state data blocks the update.
+Exported Markdown is not an update format.
+
+For a current published policy, explicitly create a new major or minor draft first:
+
+```bash
+ctrlmap-cli policies versions create POL-5 --minor
+ctrlmap-cli policies versions create POL-5 --major --notes "Clarify requirements"
+```
+
+Exactly one of `--major` or `--minor` is required; notes are optional. Version creation prints
+the verified revision, policy ID, and fresh section IDs. It does not modify section text.
+Use these fresh IDs for subsequent updates.
+
+Mutations are verified by fetching the policy again. If verification fails, the command exits
+with an error even though the write may already have succeeded. Fetch the current policy before
+deciding whether to retry; the CLI never automatically retries or rolls back mutations.

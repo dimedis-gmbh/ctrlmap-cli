@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import quote
 from typing import Any, Dict, Optional
 
 import requests
 
 from ctrlmap_cli import __version__
-from ctrlmap_cli.exceptions import ApiError, AuthenticationError
+from ctrlmap_cli.exceptions import ApiError, AuthenticationError, RequestRejectedError
 from ctrlmap_cli.models.config import AppConfig
 
 
@@ -43,6 +44,21 @@ class CtrlMapClient:
 
     def get_policy(self, policy_id: int) -> Any:
         return self.get(f"/policy/{policy_id}")
+
+    def update_policy_section_text(self, policy_id: int, section_id: int, html: str) -> Any:
+        """Accept plain HTML; ControlMap requires double URL encoding on the wire."""
+        return self._request("PUT", "/policy/section/text", json={
+            "policyId": policy_id, "id": section_id,
+            "description": quote(quote(html, safe=""), safe=""),
+        })
+
+    def create_policy_version(
+        self, policy_id: int, major_version: int, minor_version: int, notes: str = "",
+    ) -> Any:
+        return self._request("POST", "/policy/version/new", json={
+            "entityid": policy_id, "majorVersion": major_version,
+            "minorVersion": minor_version, "notes": notes,
+        })
 
     _PROCEDURES_LIST_BODY: Dict[str, Any] = {
         "startpos": 0,
@@ -181,7 +197,7 @@ class CtrlMapClient:
                 "Run ctrlmap-cli init API_URL to set a new token."
             )
         if response.status_code == 404:
-            raise ApiError(
+            raise RequestRejectedError(
                 f"Resource not found: {normalized_path}. "
                 "The ControlMap API may have changed."
             )
@@ -194,7 +210,7 @@ class CtrlMapClient:
         try:
             response.raise_for_status()
         except requests.HTTPError as exc:
-            raise ApiError(
+            raise RequestRejectedError(
                 f"ControlMap API request failed ({response.status_code}) for {normalized_path}. "
                 "Please verify the request and try again."
             ) from exc
