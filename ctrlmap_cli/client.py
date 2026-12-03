@@ -39,6 +39,9 @@ class CtrlMapClient:
     def post(self, path: str, json: Optional[Dict[str, Any]] = None) -> Any:
         return self._request("POST", path, json=json)
 
+    def get_settings(self) -> Any:
+        return self.get("/settings")
+
     def list_policies(self) -> Any:
         return self.post("/policies", json=self._POLICIES_LIST_BODY)
 
@@ -215,7 +218,7 @@ class CtrlMapClient:
         if response.status_code in (401, 403):
             raise AuthenticationError(
                 "Authentication failed. Your bearer token may have expired. "
-                "Run ctrlmap-cli init API_URL to set a new token."
+                "Run ctrlmap-cli session renew to set a new token."
             )
         if response.status_code == 404:
             raise RequestRejectedError(

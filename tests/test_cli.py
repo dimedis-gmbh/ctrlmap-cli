@@ -4,16 +4,17 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import List
-from unittest.mock import patch
+from typing import Any, List
+from unittest.mock import MagicMock, patch
 
 import pytest
 from typer.testing import CliRunner
 
 from ctrlmap_cli import __version__
 from ctrlmap_cli.cli import app, main, _SUBDIRS
-from ctrlmap_cli.config import CONFIG_FILENAME, read_config
-from ctrlmap_cli.exceptions import ConfigError
+from ctrlmap_cli.config import CONFIG_FILENAME, read_config, write_config
+from ctrlmap_cli.exceptions import ApiError, AuthenticationError, ConfigError, CtrlMapError
+from ctrlmap_cli.models.config import AppConfig
 
 runner = CliRunner()
 DOMAINS = ["governance", "policies", "procedures", "risks", "vendors"]
@@ -156,3 +157,159 @@ def test_subprocess(operation: str, tmp_path: Path) -> None:
     else:
         assert completed.returncode == 1
         assert "ctrlmap-cli init" in completed.stderr
+
+
+def test_version_command() -> None:
+    with patch("ctrlmap_cli.cli.read_config") as config:
+        result = runner.invoke(app, ["version"])
+    assert result.exit_code == 0
+    assert result.output == f"ctrlmap-cli {__version__}\n"
+    config.assert_not_called()
+
+
+@pytest.mark.parametrize("args", [["version", "-h"], ["session", "-h"], ["session", "renew", "-h"]])
+def test_session_help_needs_no_config(args: List[str]) -> None:
+    with patch("ctrlmap_cli.cli.read_config") as config, patch("ctrlmap_cli.cli.CtrlMapClient") as client:
+        result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "Usage:" in result.output
+    config.assert_not_called()
+    client.assert_not_called()
+
+
+def _write_config(directory: Path, token: str = "old-token") -> None:
+    write_config(directory, AppConfig("https://api.example.com/", token, "example"))
+
+
+def test_session_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_config(tmp_path)
+    with patch("ctrlmap_cli.cli.CtrlMapClient") as client:
+        client.return_value.get_settings.return_value = [{"organizationName": "Example Org", "tenantId": "example"}]
+        result = runner.invoke(app, ["session"])
+    assert result.exit_code == 0, result.exception
+    assert result.output == "status: connected\norganizationName: Example Org\ntenantId: example\n"
+    assert client.call_args.args[0].bearer_token == "old-token"
+
+
+def test_session_requires_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["session"])
+    assert isinstance(result.exception, ConfigError)
+
+
+def test_session_auth_failure_hides_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from ctrlmap_cli.__main__ import main as entrypoint
+    monkeypatch.chdir(tmp_path)
+    _write_config(tmp_path, "secret-old-token")
+    response = MagicMock(status_code=401)
+    with patch("sys.argv", ["ctrlmap-cli", "session"]), \
+            patch("requests.Session.request", return_value=response), pytest.raises(SystemExit) as error:
+        entrypoint()
+    assert error.value.code == 1
+    captured = capsys.readouterr()
+    assert "session renew" in captured.err
+    assert "secret-old-token" not in captured.out + captured.err
+
+
+def test_session_renew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_config(tmp_path)
+    with patch("ctrlmap_cli.cli.getpass.getpass", return_value="  new-token \n") as prompt, \
+            patch("ctrlmap_cli.cli.CtrlMapClient") as client:
+        client.return_value.get_settings.return_value = [{"organizationName": "Example Org", "tenantId": "example"}]
+        result = runner.invoke(app, ["session", "renew"])
+    assert result.exit_code == 0, result.exception
+    prompt.assert_called_once()
+    assert client.call_args.args[0].bearer_token == "new-token"
+    assert read_config(tmp_path) == AppConfig("https://api.example.com/", "new-token", "example")
+    assert result.output.startswith(f"Bearer token updated in {CONFIG_FILENAME}.\nstatus: connected\n")
+    assert "new-token" not in result.output
+
+
+@pytest.mark.parametrize("token,error", [
+    ("  ", None),
+    ("bad-token", AuthenticationError("Authentication failed.")),
+    ("new-token", ApiError("Cannot connect.")),
+    ("new-token", "unexpected"),
+])
+def test_session_renew_keeps_config_on_failure(
+    token: str, error: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_config(tmp_path)
+    before = (tmp_path / CONFIG_FILENAME).read_bytes()
+    with patch("ctrlmap_cli.cli.getpass.getpass", return_value=token), \
+            patch("ctrlmap_cli.cli.CtrlMapClient") as client:
+        if error == "unexpected":
+            client.return_value.get_settings.return_value = "ok"
+        elif error is not None:
+            client.return_value.get_settings.side_effect = error
+        result = runner.invoke(app, ["session", "renew"])
+    assert isinstance(result.exception, CtrlMapError)
+    assert "not" in str(result.exception) and ("saved" in str(result.exception) or "changed" in str(result.exception))
+    if isinstance(error, AuthenticationError):
+        assert isinstance(result.exception, AuthenticationError)
+    assert (tmp_path / CONFIG_FILENAME).read_bytes() == before
+
+
+def test_session_renew_requires_config_before_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    with patch("ctrlmap_cli.cli.getpass.getpass") as prompt:
+        result = runner.invoke(app, ["session", "renew"])
+    assert isinstance(result.exception, ConfigError)
+    prompt.assert_not_called()
+
+
+def test_session_renew_interrupt_keeps_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ctrlmap_cli.__main__ import main as entrypoint
+    monkeypatch.chdir(tmp_path)
+    _write_config(tmp_path)
+    before = (tmp_path / CONFIG_FILENAME).read_bytes()
+    with patch("sys.argv", ["ctrlmap-cli", "session", "renew"]), \
+            patch("ctrlmap_cli.cli.getpass.getpass", side_effect=KeyboardInterrupt), \
+            pytest.raises(SystemExit) as error:
+        entrypoint()
+    assert error.value.code == 130
+    assert (tmp_path / CONFIG_FILENAME).read_bytes() == before
+
+
+@pytest.mark.parametrize("entered", ["Bearer new-token", "bearer   new-token", " BEARER new-token "])
+def test_session_renew_strips_bearer_prefix(entered: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_config(tmp_path)
+    with patch("ctrlmap_cli.cli.getpass.getpass", return_value=entered), \
+            patch("ctrlmap_cli.cli.CtrlMapClient") as client:
+        client.return_value.get_settings.return_value = [{"organizationName": "Example Org", "tenantId": "example"}]
+        result = runner.invoke(app, ["session", "renew"])
+    assert result.exit_code == 0, result.exception
+    assert read_config(tmp_path).bearer_token == "new-token"
+
+
+@pytest.mark.parametrize("status_code,expected,unexpected", [
+    (401, "ControlMap rejected the new token", "may have expired"),
+    (500, "copied the complete token: ControlMap answers malformed tokens with a server error. Details:",
+     "session renew to set"),
+])
+def test_session_renew_failure_messages(
+    status_code: int, expected: str, unexpected: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from ctrlmap_cli.__main__ import main as entrypoint
+    monkeypatch.chdir(tmp_path)
+    _write_config(tmp_path)
+    before = (tmp_path / CONFIG_FILENAME).read_bytes()
+    response = MagicMock(status_code=status_code)
+    with patch("sys.argv", ["ctrlmap-cli", "session", "renew"]), \
+            patch("ctrlmap_cli.cli.getpass.getpass", return_value="secret-new-token"), \
+            patch("requests.Session.request", return_value=response), pytest.raises(SystemExit) as error:
+        entrypoint()
+    assert error.value.code == 1
+    err = capsys.readouterr().err
+    assert expected in err
+    assert "configuration was not changed" in err
+    assert "secret-new-token" not in err
+    assert unexpected not in err
+    assert (tmp_path / CONFIG_FILENAME).read_bytes() == before

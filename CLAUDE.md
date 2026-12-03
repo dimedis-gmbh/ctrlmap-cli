@@ -32,7 +32,7 @@ ctrlmap-cli/
 ## Build & Development Commands
 
 ```bash
-bash build.sh             # Build zipapp → dist/ctrlmap-cli
+bash build.sh             # Build zipapp → dist/ctrlmap-cli (version: VERSION env or YEAR.M.D-HHMMsrc)
 bash test.sh              # Run tests with coverage, linting, type checks
 
 # Individual tools
@@ -47,7 +47,7 @@ python -m ctrlmap_cli --help
 
 ## Architecture
 
-- **CLI layer** (`cli.py`): Typer provides `init API_URL`, `export-all`, and domain groups
+- **CLI layer** (`cli.py`): Typer provides `init API_URL`, `version`, `session [renew]`, `export-all`, and domain groups
   (`governance`, `policies`, `procedures`, `risks`, `vendors`). Each group has `export [CODE]`;
   omitting CODE exports all items. Export options follow the command. Legacy action flags are removed.
   Policies also support `get [--json] [--decode-html]`, `update --section-id ID [--from-file PATH]`,
@@ -55,6 +55,7 @@ python -m ctrlmap_cli --help
   `set [--name] [--code] [--review-date]`. Policy mutation checks and verification
   live in `policy_operations.py`; URL encoding and request payloads stay in `CtrlMapClient`.
 - **HTTP client** (`client.py`): Wraps `requests.Session` with bearer token auth + `x-authprovider`/`x-tenanturi` headers. Maps HTTP errors to user-friendly exception subclasses.
+- **Session** (`session.py`): Tests the connection via `/settings` and extracts organization name and tenant ID.
 - **Config** (`config.py`): Reads/writes `.ctrlmap-cli.ini` via `configparser`. Config stored as an `AppConfig` dataclass.
 - **Exporters** (`exporters/`): One class per ControlMap domain (policies, governance, procedures, risks), all inheriting `BaseExporter`. Each fetches from the API, parses into dataclasses, and writes via formatters.
 - **Formatters** (`formatters/`): Decoupled output writers. Each exporter writes all three formats (Markdown primary, JSON + YAML for structured data).

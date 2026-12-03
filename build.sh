@@ -12,7 +12,8 @@ rm -rf "${SCRIPT_DIR}/build" "${BUILD_DIR}" "${DIST_DIR}"
 echo "Creating build directory..."
 mkdir -p "${BUILD_DIR}" "${DIST_DIR}"
 
-VERSION="${VERSION:-0.0.0-src}"
+# Release builds pass the tag; local builds use the build time, e.g. 2026.12.3-1010src.
+VERSION="${VERSION:-$(date +%Y.%-m.%-d-%H%Msrc)}"
 
 echo "Copying source code..."
 cp -r "${SCRIPT_DIR}/ctrlmap_cli" "${BUILD_DIR}/ctrlmap_cli"

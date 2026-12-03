@@ -15,8 +15,8 @@ import typer
 
 from ctrlmap_cli import __version__
 from ctrlmap_cli.client import CtrlMapClient
-from ctrlmap_cli.config import read_config, write_config
-from ctrlmap_cli.exceptions import ConfigError, CtrlMapError
+from ctrlmap_cli.config import CONFIG_FILENAME, read_config, write_config
+from ctrlmap_cli.exceptions import AuthenticationError, ConfigError, CtrlMapError
 from ctrlmap_cli.exporters.base import BaseExporter
 from ctrlmap_cli.exporters.governance import GovernanceExporter
 from ctrlmap_cli.exporters.policies import PoliciesExporter
@@ -25,6 +25,7 @@ from ctrlmap_cli.exporters.risks import RisksExporter
 from ctrlmap_cli.exporters.vendors import VendorsExporter
 from ctrlmap_cli.models.config import AppConfig
 from ctrlmap_cli.policy_operations import PolicyChanges, PolicyOperations, decoded_policy
+from ctrlmap_cli.session import fetch_session
 
 _SUBDIRS = ("govs", "pols", "pros", "risks", "vendors")
 _HELP_OPTIONS = {"help_option_names": ["-h", "--help"]}
@@ -83,6 +84,58 @@ def _run_init(api_url: str = typer.Argument(..., help="ControlMap HTTPS API base
 
     print("Configuration saved to .ctrlmap-cli.ini")
     print("Created directories: " + ", ".join(f"{d}/" for d in _SUBDIRS))
+
+
+@app.command("version", context_settings=_HELP_OPTIONS)
+def show_version() -> None:
+    """Show the version."""
+    typer.echo(f"ctrlmap-cli {__version__}")
+
+
+session_app = typer.Typer(
+    help="Test the connection, or renew the bearer token with 'session renew'.",
+    context_settings=_HELP_OPTIONS,
+)
+
+
+@session_app.callback(invoke_without_command=True)
+def session_status(ctx: typer.Context) -> None:
+    """Test the connection and show organization and tenant."""
+    if ctx.invoked_subcommand is None:
+        info = fetch_session(CtrlMapClient(read_config(Path.cwd())))
+        for line in info.lines():
+            typer.echo(line)
+
+
+@session_app.command("renew", context_settings=_HELP_OPTIONS)
+def session_renew() -> None:
+    """Ask for a new bearer token, test it, and save it in the configuration."""
+    cwd = Path.cwd()
+    current = read_config(cwd)
+    bearer_token = re.sub(r"^bearer\s+", "", getpass.getpass("Enter your new bearer token: ").strip(), flags=re.I)
+    if not bearer_token:
+        raise ConfigError("Bearer token cannot be empty. The configuration was not changed.")
+    config = AppConfig(api_url=current.api_url, bearer_token=bearer_token, tenant_uri=current.tenant_uri)
+    try:
+        info = fetch_session(CtrlMapClient(config))
+    except AuthenticationError as exc:
+        raise AuthenticationError(
+            "ControlMap rejected the new token. The configuration was not changed. "
+            "Copy a current bearer token and run ctrlmap-cli session renew again."
+        ) from exc
+    except CtrlMapError as exc:
+        raise type(exc)(
+            "The new token was not saved; the configuration was not changed. "
+            "Check that you copied the complete token: ControlMap answers malformed tokens with a server error. "
+            f"Details: {exc}"
+        ) from exc
+    write_config(cwd, config)
+    typer.echo(f"Bearer token updated in {CONFIG_FILENAME}.")
+    for line in info.lines():
+        typer.echo(line)
+
+
+app.add_typer(session_app, name="session")
 
 
 @dataclass(frozen=True)

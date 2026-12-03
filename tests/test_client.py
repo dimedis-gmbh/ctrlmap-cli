@@ -214,12 +214,20 @@ class TestRiskHelpers:
         assert result == [{"id": 1, "title": "Health & Safety"}]
 
 
+def test_get_settings() -> None:
+    client = _make_client()
+    mock_resp = _mock_response(200, [{"organizationName": "Example Org", "tenantId": "example"}])
+    with patch.object(client._session, "request", return_value=mock_resp) as mock_req:
+        assert client.get_settings() == [{"organizationName": "Example Org", "tenantId": "example"}]
+    mock_req.assert_called_once_with("GET", "https://api.eu.ctrlmap.com/settings", params=None)
+
+
 class TestErrorHandling:
     def test_401_raises_authentication_error(self) -> None:
         client = _make_client()
         mock_resp = _mock_response(401)
         with patch.object(client._session, "request", return_value=mock_resp):
-            with pytest.raises(AuthenticationError, match="bearer token may have expired"):
+            with pytest.raises(AuthenticationError, match="session renew"):
                 client.get("procedure/1")
 
     def test_403_raises_authentication_error(self) -> None:

@@ -55,6 +55,8 @@ jobs:
         run: |
           python -I -S ./dist/ctrlmap-cli -h
           python -I -S ./dist/ctrlmap-cli --version
+          python -I -S ./dist/ctrlmap-cli version | grep -Eq '^ctrlmap-cli [0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9]{4}src$'
+          python -I -S ./dist/ctrlmap-cli session -h
           python -I -S ./dist/ctrlmap-cli policies export -h
           _CTRLMAP_CLI_COMPLETE=source_bash python -I -S ./dist/ctrlmap-cli
 

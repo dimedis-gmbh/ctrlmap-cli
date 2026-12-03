@@ -57,6 +57,10 @@ human-readable data formats (Markdown and JSON). You can export
   ├── risks/
   └── vendors/
   ```
+- Check the connection with `ctrlmap-cli session`. It prints the connection status, the
+  organization name, and the tenant ID.
+- Bearer tokens expire. Run `ctrlmap-cli session renew` to enter a new token. It is tested before
+  it replaces the token in `.ctrlmap-cli.ini`; API URL and tenant stay unchanged.
 - Now you can export all data or individual categories:
   - `ctrlmap-cli export-all` — export everything
   - `ctrlmap-cli governance export` — all governance documents
@@ -77,6 +81,7 @@ human-readable data formats (Markdown and JSON). You can export
 
 Place export options after the command, for example `ctrlmap-cli policies export POL-5 --force`.
 Numeric codes also work: `ctrlmap-cli policies export 5`.
+Run `ctrlmap-cli version` (or `ctrlmap-cli --version`) to print the installed version.
 Run `ctrlmap-cli --help` or `ctrlmap-cli policies export --help` for command-specific help.
 Run `ctrlmap-cli --show-completion` to print a completion script for your detected shell, or
 `ctrlmap-cli --install-completion` to install completion for your detected shell. In environments
